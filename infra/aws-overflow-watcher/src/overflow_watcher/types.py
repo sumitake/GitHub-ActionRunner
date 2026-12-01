@@ -53,6 +53,7 @@ class RepoSpec:
     name: str
     installation: str
     runner_group_id: int = 1
+    required_local_runners: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -38,7 +38,7 @@ Parameters:
     Description: REQUIRED_INPUT email for the budget and grace alarms. No default.
   WatchedRepos:
     Type: String
-    Description: REQUIRED_INPUT JSON list of repo id, owner, name, and installation. Use installation 154814987 for the existing ghar-release-settings installation. Config, not a code pin.
+    Description: REQUIRED_INPUT JSON list of repo id, owner, name, installation, and requiredLocalRunners for overflow admission. Use installation 154814987 for the existing ghar-release-settings installation. Config, not a code pin.
   AllInHourlyPrice:
     Type: String
     Description: REQUIRED_INPUT all-in hourly price in dollars, including instance, IPv4, and EBS.

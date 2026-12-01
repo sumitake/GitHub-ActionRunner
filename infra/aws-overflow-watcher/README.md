@@ -36,13 +36,20 @@ Admission (C1, F1, F2, R4, V5-04):
   `runs-on` is denied. Labels `rhonas`, `macOS`, `intel-labmac`, `ubuntu-*`,
   `macos-*`, or any label containing `dispatch` are denied.
 - The job must have been queued for at least five minutes.
-- Per repo, a fully paginated HTTP 200 runner list with no available match
-  is overflow-eligible (F2, R4, B3). A runner is available only when it is
-  online, its labels contain the job's labels, and `busy` is false.
-  `busy: true` counts as no capacity, the same as offline. A missing or
-  non-boolean `busy` on an online label match fails closed and does not
-  launch. Offline runners count as no capacity. The watcher does not
-  require a registration the repo does not have.
+- Each entry in `WatchedRepos` can specify `requiredLocalRunners`. List every
+  local runner slot serving that repository, including at least one on each
+  host. For the gateway, the intended roster is
+  `["rhonas-ccg-linux", "labmacpro-ccg-linux", "labmacpro-ccg-linux-2", "labmacpro-ccg-linux-3"]`.
+  Register the gateway runner on RhoNAS with the repository's `homelab-linux`
+  label and verify a gateway CI job ran there before applying the roster.
+- Admission requires every listed slot to be online, match all the queued
+  job's labels, and report `busy: true` in the same repository inventory.
+  A free matching runner, including an existing EC2 runner, keeps the job
+  queued for that runner. A missing or offline required slot holds overflow.
+  Use the registration name for persistent slots. For rotating local slots,
+  use the stable name before the hyphen and ten-digit Unix timestamp.
+- Existing repository entries without a roster continue reconciliation and
+  idle cleanup. New launches wait until a roster is supplied.
 - Any API error, partial page, malformed body, unauthorized response, or
   missing or exhausted rate-limit header blocks launch for that repo.
 

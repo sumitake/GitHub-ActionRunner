@@ -1,18 +1,30 @@
 # SPDX-License-Identifier: MPL-2.0
-"""R4: fully paginated empty inventory is eligible; partial inventory is not."""
+"""Admission requires a complete inventory and busy local runners on both hosts."""
 
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import datetime, timezone
 
-from support import NOW
+from support import NOW, watcher_env
+
+from overflow_watcher.config import load_config
 
 from overflow_watcher.inventory import HttpPage, assess_repo
 from overflow_watcher.types import RepoSpec
 
-REPO = RepoSpec("101", "example", "keicrew", "201")
+SLOTS = ("rhonas-gateway", "labmacpro-gateway", "labmacpro-gateway-2")
+REPO = RepoSpec("101", "example", "keicrew", "201", required_local_runners=SLOTS)
 BASE = "https://api.github.com/repos/example/keicrew"
+
+
+def _busy_local():
+    return [
+        {"name": slot, "status": "online", "busy": True, "labels": ["self-hosted", "Linux"]}
+        for slot in SLOTS
+    ]
+
 
 
 def _stamp(epoch: int) -> str:
@@ -65,11 +77,41 @@ def _routes(runners, jobs=None, *, runner_pages: list[HttpPage] | None = None) -
 
 
 class InventoryTests(unittest.TestCase):
-    def test_r4_fully_paginated_empty_is_overflow_eligible(self) -> None:
+    def test_empty_inventory_waits_for_local_hosts(self) -> None:
         decision = assess_repo(ScriptTransport(_routes([])), REPO, NOW)
         self.assertFalse(decision.uncertain)
-        self.assertEqual(len(decision.jobs), 1)
-        self.assertEqual(decision.reason, "no-matching-capacity")
+        self.assertEqual(decision.jobs, ())
+        self.assertEqual(decision.reason, "empty-runner-inventory")
+
+    def test_all_configured_slots_must_match_and_be_busy(self) -> None:
+        for idx in range(len(SLOTS)):
+            for changes in ({"status": "offline"}, {"busy": False}, {"labels": ["Linux"]},
+                            {"name": "overflow-123"}, {"busy": None}):
+                with self.subTest(slot=SLOTS[idx], changes=changes):
+                    runners = _busy_local()
+                    runners[idx].update(changes)
+                    self.assertEqual(assess_repo(ScriptTransport(_routes(runners)), REPO, NOW).jobs, ())
+        runners = _busy_local()
+        self.assertEqual(assess_repo(ScriptTransport(_routes(runners[1:])), REPO, NOW).jobs, ())
+        runners[0]["name"] += "-1796086004"
+        self.assertEqual(len(assess_repo(ScriptTransport(_routes(runners)), REPO, NOW).jobs), 1)
+        runners.append(dict(runners[0], name="overflow-123", busy=False))
+        self.assertEqual(assess_repo(ScriptTransport(_routes(runners)), REPO, NOW).jobs, ())
+
+    def test_watched_repo_roster_and_upgrade_from_legacy_config(self) -> None:
+        env = watcher_env()
+        entry = json.loads(env["WATCHED_REPOS"])[0]
+        legacy = load_config(env)
+        self.assertTrue(legacy.ok)
+        self.assertEqual(assess_repo(ScriptTransport(_routes(_busy_local())), legacy.repos[0], NOW).jobs, ())
+        for slots, valid in ((SLOTS, True), ([SLOTS[0]], False), (["overflow-x", SLOTS[1]], False),
+                             ("rhonas-gateway", False)):
+            with self.subTest(slots=slots):
+                env["WATCHED_REPOS"] = json.dumps([dict(entry, requiredLocalRunners=slots)])
+                parsed = load_config(env)
+                self.assertEqual(parsed.ok, valid)
+                if valid:
+                    self.assertEqual(parsed.repos[0].required_local_runners, SLOTS)
 
     def test_r4_partial_malformed_or_unauthorized_does_not_launch(self) -> None:
         partial = _routes(
@@ -95,7 +137,7 @@ class InventoryTests(unittest.TestCase):
         missing_limit[f"{BASE}/actions/runners?per_page=100"] = [_page({"runners": []}, remaining=None)]
         self.assertTrue(assess_repo(ScriptTransport(missing_limit), REPO, NOW).uncertain)
 
-        recent = _routes([])
+        recent = _routes(_busy_local())
         recent[f"{BASE}/actions/runs/7/jobs?per_page=100"] = [
             _page(
                 {
@@ -114,7 +156,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(assess_repo(ScriptTransport(recent), REPO, NOW).jobs, ())
 
         denied_label = assess_repo(
-            ScriptTransport(_routes([], ["self-hosted", "ubuntu-24.04"])), REPO, NOW
+            ScriptTransport(_routes(_busy_local(), ["self-hosted", "ubuntu-24.04"])), REPO, NOW
         )
         self.assertEqual(denied_label.jobs, ())
         self.assertFalse(denied_label.uncertain)
@@ -127,7 +169,7 @@ class InventoryTests(unittest.TestCase):
         self.assertFalse(idle.uncertain)
 
         offline = _routes([{"status": "offline", "labels": [{"name": "self-hosted"}, {"name": "Linux"}]}])
-        self.assertEqual(len(assess_repo(ScriptTransport(offline), REPO, NOW).jobs), 1)
+        self.assertEqual(assess_repo(ScriptTransport(offline), REPO, NOW).jobs, ())
 
 
 if __name__ == "__main__":
