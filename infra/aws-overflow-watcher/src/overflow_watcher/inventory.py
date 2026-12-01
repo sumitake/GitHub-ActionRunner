@@ -29,14 +29,6 @@ def reservations_released_by_ec2(index_count: int | None, described_empty: bool)
     return False
 
 
-def empty_inventory_is_eligible(complete: bool, error: str | None) -> bool:
-    """R4: a fully paginated empty result is overflow-eligible.
-
-    Partial, malformed, or unauthorized inventory is unknown and is not eligible.
-    """
-    return complete and error is None
-
-
 def _header(headers: dict[str, str], name: str) -> str | None:
     for key, value in headers.items():
         if key.lower() == name.lower():
@@ -95,28 +87,36 @@ def _runner_label_names(runner: dict) -> set[str]:
     return names
 
 
-def matching_available(runners: list[dict], job_labels: tuple[str, ...]) -> str:
-    """Return available, none, or malformed.
-
-    Offline runners and runners whose labels do not contain the job are not
-    inspected for `busy`. An online label match with a missing or non-boolean
-    `busy` fails closed.
-    """
+def matching_capacity(
+    runners: list[dict], job_labels: tuple[str, ...], required_slots: tuple[str, ...]
+) -> str:
+    """Require a busy, online label match for every configured local slot."""
+    expected = set(required_slots)
+    labels = set(job_labels)
+    busy_slots: set[str] = set()
     available = False
     for runner in runners:
         if runner.get("status") != "online":
             continue
-        names = _runner_label_names(runner)
-        if not all(label in names for label in job_labels):
+        if not labels.issubset(_runner_label_names(runner)):
             continue
-        busy = runner.get("busy", None)
-        if "busy" not in runner or type(busy) is not bool:
+        busy = runner.get("busy")
+        if type(busy) is not bool:
             return "malformed"
-        if busy is False:
+        if not busy:
             available = True
-    if available:
-        return "available"
-    return "none"
+            continue
+        name = runner.get("name")
+        if isinstance(name, str):
+            # Ephemeral local registrations append a Unix timestamp to the slot name.
+            slot, _, generation = name.rpartition("-")
+            if name in expected:
+                busy_slots.add(name)
+            elif len(generation) == 10 and generation.isdecimal() and slot in expected:
+                busy_slots.add(slot)
+    if expected and not available and busy_slots == expected:
+        return "saturated"
+    return "wait"
 
 
 def fetch_collection(
@@ -163,10 +163,9 @@ def judge_jobs(
     workflow_name: str,
     workflow_run_id: str,
 ) -> Decision:
-    if not empty_inventory_is_eligible(runners is not None, runner_error):
+    if runners is None or runner_error:
         return Decision(True, runner_error or "unknown-runners", ())
     eligible: list[Job] = []
-    assert runners is not None
     seen: list[str] = []
     for job in jobs:
         raw_id = job.get("id")
@@ -187,10 +186,10 @@ def judge_jobs(
         raw_id = job.get("id")
         if type(raw_id) is not int or raw_id <= 0:
             continue
-        capacity = matching_available(runners, labels)
+        capacity = matching_capacity(runners, labels, repo.required_local_runners)
         if capacity == "malformed":
             return Decision(True, "malformed", (), tuple(seen))
-        if capacity == "available":
+        if capacity != "saturated":
             continue
         name = job.get("name")
         job_name = name if isinstance(name, str) and name else ""
@@ -210,7 +209,7 @@ def judge_jobs(
         )
     return Decision(
         False,
-        "no-matching-capacity" if not runners else "assessed",
+        "empty-runner-inventory" if not runners else "assessed",
         tuple(eligible),
         tuple(seen),
     )
@@ -221,18 +220,15 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
     runners, runner_error = fetch_collection(
         transport, f"{base}/actions/runners?per_page=100", "runners"
     )
-    runner_complete = runners is not None and runner_error is None
-    if not empty_inventory_is_eligible(runner_complete, runner_error):
+    if runners is None or runner_error:
         return Decision(True, runner_error or "unknown-runners", ())
-    runners = runners or []
     runs, run_error = fetch_collection(
         transport,
         f"{base}/actions/runs?status=queued&per_page=100",
         "workflow_runs",
     )
-    if not empty_inventory_is_eligible(runs is not None and run_error is None, run_error):
+    if runs is None or run_error:
         return Decision(True, run_error or "unknown-runs", ())
-    runs = runs or []
     collected: list[Job] = []
     seen: list[str] = []
     for run in runs:
@@ -247,9 +243,8 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
             f"{base}/actions/runs/{run_id}/jobs?per_page=100",
             "jobs",
         )
-        if not empty_inventory_is_eligible(jobs is not None and job_error is None, job_error):
+        if jobs is None or job_error:
             return Decision(True, job_error or "unknown-jobs", ())
-        jobs = jobs or []
         decision = judge_jobs(
             runners=runners,
             runner_error=None,
@@ -263,5 +258,5 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
         if decision.uncertain:
             return Decision(True, decision.reason, (), tuple(seen))
         collected.extend(decision.jobs)
-    reason = "no-matching-capacity" if not runners else "assessed"
+    reason = "empty-runner-inventory" if not runners else "assessed"
     return Decision(False, reason, tuple(collected), tuple(seen))

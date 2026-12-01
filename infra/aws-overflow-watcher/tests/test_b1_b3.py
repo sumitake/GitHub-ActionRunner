@@ -25,7 +25,7 @@ from overflow_watcher.money import EC2_MINIMUM_SECONDS, cost_cents, month_key
 from overflow_watcher.types import CAPACITY_COOLDOWN_SECONDS, Decision, RepoSpec
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = RepoSpec("101", "example", "keicrew", "201")
+REPO = RepoSpec("101", "example", "keicrew", "201", required_local_runners=("rhonas-ci", "labmacpro-ci"))
 BASE = "https://api.github.com/repos/example/keicrew"
 _KIND_PATTERN = re.compile(r'^\{ \$\.kind = "([A-Za-z]+)" \}$')
 JIT_FIXTURE = "zz-jit-fixture-b1-9f3c7a-zz"
@@ -78,8 +78,9 @@ def _routes(runners, jobs=None) -> dict[str, list[HttpPage]]:
     }
 
 
-def _runner(busy) -> dict:
+def _runner(busy, name="labmacpro-ci") -> dict:
     return {
+        "name": name,
         "status": "online",
         "busy": busy,
         "labels": [{"name": "self-hosted"}, {"name": "Linux"}],
@@ -427,7 +428,7 @@ class JitAndLockTests(unittest.TestCase):
         self.assertEqual(store.instances_returned("101", "9001"), 2)
 
     def test_b3_all_busy_launches_once(self) -> None:
-        decision = assess_repo(ScriptTransport(_routes([_runner(True)])), REPO, NOW)
+        decision = assess_repo(ScriptTransport(_routes([_runner(True), _runner(True, "rhonas-ci")])), REPO, NOW)
         self.assertFalse(decision.uncertain)
         self.assertEqual(len(decision.jobs), 1)
         store = fresh_store()
@@ -439,7 +440,7 @@ class JitAndLockTests(unittest.TestCase):
         self.assertEqual(len(store.list_open_instances()), 1)
 
     def test_b3_one_idle_online_does_not_launch(self) -> None:
-        decision = assess_repo(ScriptTransport(_routes([_runner(False)])), REPO, NOW)
+        decision = assess_repo(ScriptTransport(_routes([_runner(False), _runner(True, "rhonas-ci")])), REPO, NOW)
         self.assertEqual(decision.jobs, ())
         self.assertFalse(decision.uncertain)
         store = fresh_store()
@@ -451,7 +452,7 @@ class JitAndLockTests(unittest.TestCase):
         self.assertEqual(ec2.calls, [])
 
     def test_b3_busy_and_dedupe_one_instance(self) -> None:
-        decision = assess_repo(ScriptTransport(_routes([_runner(True)])), REPO, NOW)
+        decision = assess_repo(ScriptTransport(_routes([_runner(True), _runner(True, "rhonas-ci")])), REPO, NOW)
         store = fresh_store()
         ec2 = FakeEc2()
         github = FakeGitHub()

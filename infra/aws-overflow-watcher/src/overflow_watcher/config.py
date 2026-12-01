@@ -196,6 +196,16 @@ def _parse_repos(raw: str | None, errors: list[str]) -> tuple[RepoSpec, ...]:
                 return ()
         else:
             group = 1
+        slots = entry.get("requiredLocalRunners", [])
+        if not isinstance(slots, list) or not all(
+            isinstance(slot, str) and re.fullmatch(r"(?:rhonas|labmacpro)-[a-z0-9][a-z0-9-]*", slot)
+            for slot in slots
+        ):
+            errors.append("WATCHED_REPOS invalid requiredLocalRunners")
+            return ()
+        if slots and {slot.split("-", 1)[0] for slot in slots} != {"rhonas", "labmacpro"}:
+            errors.append("WATCHED_REPOS requires runners on both hosts")
+            return ()
         seen.add(str(name))
         repos.append(
             RepoSpec(
@@ -204,6 +214,7 @@ def _parse_repos(raw: str | None, errors: list[str]) -> tuple[RepoSpec, ...]:
                 name=str(name),
                 installation=installation,
                 runner_group_id=group,
+                required_local_runners=tuple(slots),
             )
         )
     return tuple(repos)
