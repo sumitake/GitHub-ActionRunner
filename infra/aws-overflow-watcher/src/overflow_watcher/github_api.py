@@ -192,3 +192,6 @@ class _UrllibTransport:
             return HttpPage(exc.code, dict(exc.headers.items()), None, url)
         except urllib.error.URLError:
             return HttpPage(599, {}, None, url)
+        except (TimeoutError, OSError):
+            # HTTPError and URLError subclass OSError, so those branches stay first.
+            return HttpPage(599, {}, None, url)
