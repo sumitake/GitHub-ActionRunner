@@ -507,7 +507,8 @@ class JitAndLockTests(unittest.TestCase):
 
     def test_alarm_filter_matches_budget_and_grace_lines_only(self) -> None:
         template = (ROOT / "template.yaml").read_text(encoding="utf-8")
-        patterns = _filter_patterns(template)
+        # Runner fallback filters feed their own alarms; test_runner_fallback covers them.
+        patterns = [pattern for pattern in _filter_patterns(template) if '"runner-' not in pattern]
         self.assertEqual(patterns, ['{ $.kind = "budget" }', '{ $.kind = "grace" }'])
         budget_pattern, grace_pattern = patterns
         store = fresh_store()

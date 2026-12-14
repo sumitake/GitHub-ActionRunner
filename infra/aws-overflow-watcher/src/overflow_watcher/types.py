@@ -76,6 +76,10 @@ class Decision:
     reason: str
     jobs: tuple[Job, ...]
     seen_job_ids: tuple[str, ...] = ()
+    # Runner health for the home-first fallback. Label sets of online runners,
+    # and (labels, queued epoch, workflow run id) for every queued job.
+    online_labels: tuple[tuple[str, ...], ...] = ()
+    queued: tuple[tuple[tuple[str, ...], int, str], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -213,6 +213,59 @@ with `aws:ResourceTag/overflow-watcher` = `owned`. The runner role does not
 have that action. `advance_owned_stop` is the only call site. The budget
 stop and the idle reaper both call it.
 
+## Home-first runner fallback
+
+Optional, off by default. A watched repo can send jobs to the home runners
+through a repository Actions variable, for example
+`runs-on: ${{ vars.RUNNER_LABEL || 'homelab-linux' }}`. `RUNNER_FALLBACK` is a
+JSON list with at most one rule per watched repo:
+
+```json
+[
+  {
+    "repo": "keicrew",
+    "variable": "RUNNER_LABEL",
+    "homeLabel": "homelab-linux",
+    "hostedLabel": "ubuntu-latest",
+    "afterSeconds": 1800,
+    "recoverSeconds": 600
+  }
+]
+```
+
+`afterSeconds` defaults to 1800 (minimum 300). `recoverSeconds` defaults to
+600 (minimum 60). `homeLabel` must pass the F1 label allowlist and
+`hostedLabel` must be an `ubuntu-*` label. A malformed rule fails the config
+closed, like every other input.
+
+Each poll reuses the repo's inventory read. The home runners are unhealthy
+when no online runner carries `homeLabel`, or when a job that asks for
+`homeLabel` has waited at least `afterSeconds`. A failed test run is not a
+health signal, so a real failure never moves work onto paid runners. An
+uncertain read changes nothing.
+
+- Offline for `afterSeconds`, or a job stuck that long: the watcher sets the
+  variable to `hostedLabel`, cancels the workflow runs stuck on `homeLabel`
+  (a stuck run would otherwise hold its concurrency group), and logs a
+  `runner-fallback` line.
+- If the variable write fails, it logs `runner-fallback-failed` once and
+  retries every poll.
+- In fallback, once an online `homeLabel` runner has been seen for
+  `recoverSeconds` in a row, it sets the variable back to `homeLabel` and
+  logs `runner-recovered`. Cancelled checks are not re-run; re-run any that
+  are still needed.
+
+The fallback runs even when a budget block or an EC2 read failure stops new
+launches, because it does not depend on EC2. State lives in the table under
+`FALLBACK#<repo id>` / `STATE`. A value set by hand on the variable is left
+alone until the next switch.
+
+The `RunnerFallback` and `RunnerRecovered` metrics drive two alarms that
+publish to `RunnerHealthTopic`. `RunnerHealthEmail` subscribes one address;
+empty creates no subscription. The address must confirm the SNS email once.
+The alarm email names the event; the controller log line has the repo,
+variable, and cancelled run ids.
+
 ## Supervisor (F6, R3)
 
 RunInstances user data is a self-contained bootstrap. It installs
@@ -263,6 +316,8 @@ deploy and migration workflow and job names.
 | `CONTINUE_ACTIVE_UNTIL_CENTS`                               | `3300`. Enforced estimate, not an invoice cap.                                                                                                                                                         |
 | `BUDGET_CANCEL_WAIT_SECONDS`                                | Wait after cancel before a terminate. No default.                                                                                                                                                      |
 | `IDLE_REAP_GRACE_SECONDS`                                   | Idle reaper grace in seconds. Unset means 600. 0 disables the pass. Invalid or negative fails config.                                                                                                  |
+| `RUNNER_FALLBACK`                                           | Optional home-first fallback rules (JSON). Empty turns it off. See Home-first runner fallback. Template parameter `RunnerFallback`.                                                                    |
+| `RunnerHealthEmail`                                         | Optional. SNS subscription for the runner fallback and recovery alarms. Empty creates none. Confirmation is a live step.                                                                               |
 | `BUDGET_STOP_EXCLUSIONS`                                    | JSON list of `{kind, pattern}`. Empty fails closed. Default excludes `deploy-*` and `migrate*` / `*migration*`.                                                                                        |
 | `TABLE_NAME`                                                | DynamoDB table.                                                                                                                                                                                        |
 | `CodeS3Bucket`, `CodeS3Key`, `CodeS3ObjectVersion`          | Template inputs for the Lambda zip. No defaults. Not an S3 object check.                                                                                                                               |
@@ -286,9 +341,13 @@ write on this App on 2026-11-11, which unblocks live B1 registration.
 | Administration | Read and write (write granted 2026-11-11) | Read lists self-hosted runners and reads `busy` on one runner. Write calls `generate-jitconfig` and deletes a repository runner in the idle reaper.                                |
 | Metadata       | Read                                      | Platform mandatory. It cannot be turned off. It does not authorize the calls above.                                                                                                |
 
+Variables (Read and write) is needed only when `RUNNER_FALLBACK` is set. It
+lets the fallback create or update the repository Actions variable
+(`PATCH`/`POST /repos/{owner}/{repo}/actions/variables`). It is not granted
+yet; a fallback without it logs `runner-fallback-failed`.
+
 Not requested, because this process does not call them: Contents, Workflows,
-Checks, Secrets, Variables, Environments, Pull requests, and organization
-runners.
+Checks, Secrets, Environments, Pull requests, and organization runners.
 
 Placeholder text `REQUIRED_INPUT` is treated as unset.
 

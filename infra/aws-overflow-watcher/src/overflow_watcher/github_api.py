@@ -46,6 +46,24 @@ class LiveGitHub:
             raise CancelUnavailable("network") from exc
         return "requested"
 
+    def set_actions_variable(self, owner: str, repo: str, name: str, value: str) -> str | None:
+        """Set one repository Actions variable. None means done; otherwise an error code.
+
+        Requires the Variables repository permission (write). A missing
+        variable is created.
+        """
+        token = self._token_for(self._installation(owner, repo), now=0)
+        if not token:
+            return "github-token-unavailable"
+        base = f"https://api.github.com/repos/{owner}/{repo}/actions/variables"
+        body = json.dumps({"name": name, "value": value}).encode("utf-8")
+        status = _send(token, f"{base}/{name}", "PATCH", body)
+        if status == 404:
+            status = _send(token, base, "POST", body)
+        if status in (201, 204):
+            return None
+        return "network" if status is None else f"http-{status}"
+
     def mint_jitconfig(
         self,
         *,
@@ -156,6 +174,21 @@ class LiveGitHub:
             return None
         stamp = now if now else int(time.time())
         return installation_token(self._cfg, installation, stamp)
+
+
+def _send(token: str, url: str, method: str, body: bytes) -> int | None:
+    """Write request. Returns the HTTP status, or None when no response came back."""
+    request = urllib.request.Request(url, data=body, method=method)
+    request.add_header("Authorization", f"Bearer {token}")
+    request.add_header("Accept", "application/vnd.github+json")
+    request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return int(response.status)
+    except urllib.error.HTTPError as exc:
+        return int(exc.code)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
 
 
 def _jit_secret(body: object) -> dict[str, object] | None:
