@@ -21,6 +21,7 @@ from overflow_watcher.inventory import reservations_released_by_ec2
 from overflow_watcher.jit_handoff import JitParams, parameter_name
 from overflow_watcher.money import month_key, plan_accrual
 from overflow_watcher.reaper import note_reaper_abort, reap_idle_runners
+from overflow_watcher.runner_fallback import apply_fallback, note_fallback_error, rule_for
 from overflow_watcher.store import Store
 from overflow_watcher.types import (
     CAPACITY_COOLDOWN_SECONDS,
@@ -508,11 +509,26 @@ def run_poll(
         allowance=cfg.allowance,
     )
     maybe_soft_alert(store, result.alerts, cfg, now)
-    if result.budget.uncertain or result.budget.block_launch:
+    blocked = result.budget.uncertain or result.budget.block_launch
+    if blocked:
         result.blocked_reason = "unknown-inventory"
-        return result
+    rules = getattr(cfg, "fallback_rules", ())
+    assessed = []
     for repo in cfg.repos:
+        rule = rule_for(rules, repo.name)
+        if blocked and rule is None:
+            continue
         decision = github.assess(repo, now)
+        if rule is not None:
+            # The runner fallback does not depend on EC2 or the budget, so it runs even when launch is blocked.
+            try:
+                apply_fallback(store, github, result.alerts, rule, repo, decision, now)
+            except Exception as exc:  # noqa: BLE001 - one repo's fallback must not stop the poll
+                note_fallback_error(repo.name, exc)
+        assessed.append((repo, decision))
+    if blocked:
+        return result
+    for repo, decision in assessed:
         if decision.uncertain:
             continue
         release_finished_jobs(store, repo, decision.seen_job_ids, now)

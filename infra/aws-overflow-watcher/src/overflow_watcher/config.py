@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from overflow_watcher.labels import ALLOW
 from overflow_watcher.money import PriceError, allowance_cents, parse_price
+from overflow_watcher.runner_fallback import FallbackRule, parse_rules
 from overflow_watcher.types import RepoSpec
 
 DEFAULT_BUDGET_STOP_EXCLUSIONS = (
@@ -67,6 +68,7 @@ class Config:
     app_identifier: str
     app_pem: str
     table_name: str
+    fallback_rules: tuple[FallbackRule, ...] = ()
 
     @property
     def launch_allowed(self) -> bool:
@@ -280,6 +282,7 @@ def load_config(env: dict[str, str]) -> Config:
     else:
         exclusions = _parse_exclusions(env.get("BUDGET_STOP_EXCLUSIONS", ""), errors)
     repos = _parse_repos(env.get("WATCHED_REPOS"), errors)
+    fallback_rules = parse_rules(env.get("RUNNER_FALLBACK"), {repo.name for repo in repos}, errors)
     ami = _required_text(env, "AMI_ID", errors)
     subnet = _required_text(env, "SUBNET_ID", errors)
     security_group = _required_text(env, "SECURITY_GROUP_ID", errors)
@@ -314,4 +317,5 @@ def load_config(env: dict[str, str]) -> Config:
         app_identifier=app_identifier,
         app_pem=app_pem,
         table_name=table_name,
+        fallback_rules=fallback_rules,
     )

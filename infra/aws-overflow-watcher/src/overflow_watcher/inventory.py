@@ -231,6 +231,7 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
         return Decision(True, run_error or "unknown-runs", ())
     collected: list[Job] = []
     seen: list[str] = []
+    queued: list[tuple[tuple[str, ...], int, str]] = []
     for run in runs:
         if run.get("status") not in (None, "queued", "pending", "waiting"):
             continue
@@ -245,6 +246,7 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
         )
         if jobs is None or job_error:
             return Decision(True, job_error or "unknown-jobs", ())
+        queued.extend(_queued_jobs(jobs, str(run_id)))
         decision = judge_jobs(
             runners=runners,
             runner_error=None,
@@ -259,4 +261,35 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
             return Decision(True, decision.reason, (), tuple(seen))
         collected.extend(decision.jobs)
     reason = "empty-runner-inventory" if not runners else "assessed"
-    return Decision(False, reason, tuple(collected), tuple(seen))
+    return Decision(
+        False,
+        reason,
+        tuple(collected),
+        tuple(seen),
+        online_labels=_online_labels(runners),
+        queued=tuple(queued),
+    )
+
+
+def _online_labels(runners: list[dict]) -> tuple[tuple[str, ...], ...]:
+    return tuple(
+        tuple(sorted(_runner_label_names(runner)))
+        for runner in runners
+        if runner.get("status") == "online"
+    )
+
+
+def _queued_jobs(jobs: list[dict], run_id: str) -> list[tuple[tuple[str, ...], int, str]]:
+    found: list[tuple[tuple[str, ...], int, str]] = []
+    for job in jobs:
+        if job.get("status") != "queued":
+            continue
+        labels = job.get("labels")
+        if not isinstance(labels, list) or not all(isinstance(item, str) for item in labels):
+            continue
+        created = job.get("created_at")
+        queued = parse_epoch(created if isinstance(created, str) else None)
+        if queued is None:
+            continue
+        found.append((tuple(labels), queued, run_id))
+    return found

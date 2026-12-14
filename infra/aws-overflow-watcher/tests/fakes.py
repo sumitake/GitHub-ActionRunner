@@ -88,10 +88,15 @@ class FakeGitHub:
         self.delete_status: int | None = 204
         self.delete_by_id: dict[int, int | None] = {}
         self.fail_get = False
+        self.variables: list[tuple[str, str, str, str]] = []
 
     def assess(self, repo, now: int) -> Decision:
         del repo, now
         return self.decision
+
+    def set_actions_variable(self, owner: str, repo: str, name: str, value: str) -> str | None:
+        self.variables.append((owner, repo, name, value))
+        return None
 
     def cancel_workflow_run(self, owner: str, repo: str, run_id: str) -> str:
         self.cancel_calls.append((owner, repo, run_id))
