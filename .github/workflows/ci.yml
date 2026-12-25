@@ -176,7 +176,6 @@ jobs:
           PGHAR_INTEGRATION_DOCKER: "1"
         run: scripts/test-controller-runtime.sh --docker
       - name: Trivy filesystem scan
-        id: trivy_fs
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
@@ -186,30 +185,6 @@ jobs:
           exit-code: 1
           format: json
           output: trivy-fs-results.json
-      - name: Summarize failed Trivy filesystem scan
-        if: ${{ failure() && steps.trivy_fs.outcome == 'failure' }}
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          report = Path("trivy-fs-results.json")
-          if not report.is_file():
-              print("Trivy did not produce a report.")
-              raise SystemExit(0)
-          results = json.loads(report.read_text()).get("Results") or []
-          secret_count = 0
-          for result in results:
-              secret_count += len(result.get("Secrets") or [])
-              for finding in result.get("Vulnerabilities") or []:
-                  safe = {key: finding.get(key) for key in (
-                      "VulnerabilityID", "PkgName", "InstalledVersion",
-                      "FixedVersion", "Severity"
-                  )}
-                  safe["Target"] = result.get("Target")
-                  print("Trivy vulnerability: " + json.dumps(safe, ensure_ascii=True))
-          print(f"Trivy secret findings: {secret_count} (values not logged)")
-          PY
       - name: Upload Trivy results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
