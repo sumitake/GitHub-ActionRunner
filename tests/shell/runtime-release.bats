@@ -517,7 +517,7 @@ PY
     ] and
     .runtime.schema_version == 1 and
     .runtime.platform == "linux/amd64" and
-    .runtime.debian_snapshot == "20261010T000000Z" and
+    .runtime.debian_snapshot == "20261224T000000Z" and
     [.runtime.binaries[].name] == [
       "portable-ghar",
       "portable-ghar-controller",
@@ -604,7 +604,7 @@ PY
   mkdir -m 700 "$WORK/bin"
 
   run bash -c '
-    exec env GOTOOLCHAIN=go1.26.11 \
+    exec env GOTOOLCHAIN=go1.26.12 \
       go run ./internal/buildinfo/cmd/portable-ghar-build-identity \
       "$1" "$2" 2>"$3"
   ' _ "$version" "$commit" "$WORK/build-identity.stderr"
@@ -615,7 +615,7 @@ PY
   run env \
     PGHAR_EXPECTED_BUILD_VERSION="$version" \
     PGHAR_EXPECTED_BUILD_COMMIT="$commit" \
-    GOTOOLCHAIN=go1.26.11 \
+    GOTOOLCHAIN=go1.26.12 \
     go test \
     -run '^TestLinkedIdentity$' \
     -count=1 \
@@ -627,7 +627,7 @@ PY
   run env \
     PGHAR_EXPECTED_BUILD_VERSION="$version" \
     PGHAR_EXPECTED_BUILD_COMMIT="$commit" \
-    GOTOOLCHAIN=go1.26.11 \
+    GOTOOLCHAIN=go1.26.12 \
     go test \
     -run '^TestLinkedIdentity$' \
     -count=1 \
@@ -637,7 +637,7 @@ PY
 
   while IFS="$(printf '\t')" read -r name package; do
     run bash -c '
-      exec env GOTOOLCHAIN=go1.26.11 \
+      exec env GOTOOLCHAIN=go1.26.12 \
         go list -json "$1" 2>"$2"
     ' _ "$package" "$WORK/go-list.stderr"
     [ "$status" -eq 0 ]
@@ -652,7 +652,7 @@ PY
       CGO_ENABLED=0 \
       GOOS=linux \
       GOARCH=amd64 \
-      GOTOOLCHAIN=go1.26.11 \
+      GOTOOLCHAIN=go1.26.12 \
       go build \
       -trimpath \
       -buildvcs=false \
@@ -690,6 +690,38 @@ PY
     ]) |
     all(. as $path | ($rewritten | index($path) == null))
   ' "$MANIFEST"
+  [ "$status" -eq 0 ]
+}
+
+@test "candidate overlay preserves live runner version assertions" {
+  local overlay="$WORK/actual-overlay"
+  mkdir "$overlay"
+  git -C "$REPO_ROOT" archive HEAD | tar -x -C "$overlay"
+  git -C "$overlay" init -q
+  git -C "$overlay" add .
+  run python3 -B - "$REHEARSE" "$overlay" <<'PY'
+import ast
+import json
+import pathlib
+import sys
+
+script = pathlib.Path(sys.argv[1])
+root = pathlib.Path(sys.argv[2])
+source = script.read_text(encoding="utf-8")
+payload = source.split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+tree = ast.parse(payload, filename=str(script))
+assert isinstance(tree.body[-1], ast.Try)
+tree.body = tree.body[:-1]
+namespace = {}
+exec(compile(tree, str(script), "exec"), namespace)
+runtime = json.loads((root / "release/manifest.json").read_text())["runtime"]
+candidate = dict(runtime["runner_release"])
+# Synthetic identity for a local overlay regression only; never a release.
+candidate["version"] = "v" + ".".join(map(str, (9, 876, 543)))
+namespace["apply_candidate_overlay"](root, runtime, candidate)
+PY
+  [ "$status" -eq 0 ]
+  run bash -c 'cd "$1" && go test ./cmd/portable-ghar-runner-gate ./tests/integration/testenv -run "TestRunVerifyImageIsBuildOnlyAndFailClosed|TestRunnerSessionObservesExactHeldGateSequenceAndNumericUser|TestScannerSessionCapturesExactRoleOrderAndReusesRunnerInventory" -count=1' bash "$overlay"
   [ "$status" -eq 0 ]
 }
 

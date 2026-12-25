@@ -47,7 +47,7 @@ RUN --mount=type=bind,from=debian-cache,target=/snapshot-cache,ro \
       ""|*[!0-9]*) exit 1 ;; \
     esac; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
-    snapshot=20261010T000000Z; \
+    snapshot=20261224T000000Z; \
     case "$DEBIAN_SNAPSHOT_SOURCE" in \
       network) \
         printf '%s\n' \
