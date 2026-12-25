@@ -142,11 +142,11 @@
       },
       {
         "path": "internal/buildinfo/pins.go",
-        "identity_inventory_sha256": "2a6378427cda30d9f17da3f7b9a2178043f0d534902e126c9c9496970ea04ca8"
+        "identity_inventory_sha256": "4116f23d79a5792d4b2f2d05470721fd9436677ae4b74794d9e1a90507c9ec5a"
       },
       {
         "path": "internal/buildinfo/pins_test.go",
-        "identity_inventory_sha256": "5fc9686f54b2f9c298ae005abef1898dd7b0d0a6e878d79d2cf5a565e95ed0fa"
+        "identity_inventory_sha256": "2b8fbfdcdd7687deb7909e40d1250f069f7aa5780659f94024dc1aef83e7f1be"
       },
       {
         "path": "internal/runtimelock/lock_test.go",
@@ -154,7 +154,7 @@
       },
       {
         "path": "tests/boundaries/runtime_boundary_test.go",
-        "identity_inventory_sha256": "61630d8e902fdc33bcf8bab7d74918278a66da084eb8806176ed9504353d5bde"
+        "identity_inventory_sha256": "619f1decdcd3939149bf6dd5383b38df495a574d2c8c5089cc4ff038e5335490"
       },
       {
         "path": "tests/integration/testenv/closed_command_test.go",

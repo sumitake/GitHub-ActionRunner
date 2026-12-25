@@ -109,18 +109,18 @@ const (
 // its slice fields in place if they intend to call Pins again and compare.
 func Pins() Manifest {
 	return Manifest{
-		GoLanguageVersion: "1.26.0",
-		GoToolchain:       "go1.26.12",
+		GoLanguageVersion: "1.27.3",
+		GoToolchain:       "go1.27.5",
 		Scaleset: ModulePin{
 			Path:    "github.com/actions/scaleset",
-			Version: "v0.4.0",
-			Commit:  "6ce025902cd964747a078c2aabe7340ebc667eca",
-			Sum:     "h1:691GC2AkHb3ZGjfNvatboYoRS7CLr3+4VcZk/6w9IbM=",
+			Version: "v0.5.0",
+			Commit:  "af394d86c0d5024225238b0209043c70193bcfe6",
+			Sum:     "h1:IoE2xjt9cXyTndIrpz5pMoKpzV/fW2ECIEJc5xuHRbM=",
 			License: "MIT",
 		},
 		SQLite: ModulePin{
 			Path:    "modernc.org/sqlite",
-			Version: "v1.53.0",
+			Version: "v1.64.0",
 		},
 		NFTables: ModulePin{
 			Path:    "github.com/google/nftables",

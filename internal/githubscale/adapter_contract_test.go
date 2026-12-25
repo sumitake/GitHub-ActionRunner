@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +25,6 @@ import (
 
 	"github.com/actions/scaleset"
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-retryablehttp"
 	"github.com/sumitake/portable-ghar/internal/buildinfo"
 	"github.com/sumitake/portable-ghar/internal/redaction"
 )
@@ -33,11 +32,11 @@ import (
 // ---------------------------------------------------------------------
 // Wire-contract assertions (Step 1).
 //
-// These private interfaces restate the REAL v0.4.0 API surface this
+// These private interfaces restate the REAL v0.5.0 API surface this
 // package's translation depends on, using the EXACT signatures read from
-// $(go env GOMODCACHE)/github.com/actions/scaleset@v0.4.0/{client,session_client}.go.
+// $(go env GOMODCACHE)/github.com/actions/scaleset@v0.5.0/{client,session_client}.go.
 // The var _ assertions below fail to COMPILE -- loudly, before any test
-// runs -- the moment v0.4.0's real API differs from what this adapter was
+// runs -- the moment v0.5.0's real API differs from what this adapter was
 // written against. That is the point: a wire-contract break here means
 // STOP and report NEEDS_CONTEXT, not "patch around it."
 // ---------------------------------------------------------------------
@@ -122,7 +121,7 @@ func jobIDFromMessageFixture(t *testing.T, name string, index int) string {
 
 // ---------------------------------------------------------------------
 // Fixture HTTP server: a single httptest.Server that replays the
-// synthetic v0.4.0 wire fixtures under tests/fixtures/scaleset/v0.4.0/,
+// retained v0.4.0 wire fixtures under tests/fixtures/scaleset/v0.4.0/,
 // with per-endpoint handlers a test can override before issuing calls
 // (for example, swapping the message-queue GET handler for one that never
 // responds, to prove Poll's deadline behavior).
@@ -429,10 +428,10 @@ func newTestClientWithResponseLimit(
 	retryMax int,
 ) Client {
 	t.Helper()
-	retryable := newRetryableHTTPClient(headerTimeout)
-	retryable.RetryMax = retryMax
-	retryable.RetryWaitMin = time.Millisecond
-	retryable.RetryWaitMax = time.Millisecond
+	retry := scaleset.DefaultRetryConfig()
+	retry.Max = retryMax
+	retry.WaitMin = time.Millisecond
+	retry.WaitMax = time.Millisecond
 	c, err := NewClient(ClientConfig{
 		GitHubConfigURL:       fs.configURL("owner/repository"),
 		PersonalAccessToken:   "placeholder-pat-token",
@@ -440,7 +439,8 @@ func newTestClientWithResponseLimit(
 		OperationTimeout:      opTimeout,
 		ResponseHeaderTimeout: headerTimeout,
 		MaxResponseBytes:      maxResponseBytes,
-		retryableHTTPClient:   retryable,
+		httpClient:            newHTTPClient(headerTimeout),
+		retryConfig:           &retry,
 	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -836,7 +836,7 @@ func TestFleetScopeCanonicalizationAcceptsSameScope(t *testing.T) {
 		OperationTimeout:      5 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second,
 		MaxResponseBytes:      testMaxResponseBytes,
-		retryableHTTPClient:   newRetryableHTTPClient(5 * time.Second),
+		httpClient:            newHTTPClient(5 * time.Second),
 	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -1030,10 +1030,16 @@ func TestOpenRequiresCompatibleProbeBeforeNetwork(t *testing.T) {
 		OperationTimeout:      5 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second,
 		MaxResponseBytes:      testMaxResponseBytes,
-		retryableHTTPClient:   newRetryableHTTPClient(5 * time.Second),
+		httpClient:            newHTTPClient(5 * time.Second),
 	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
+	}
+
+	// Go 1.27 test binaries can include dependency build information. Prove
+	// the mismatch path deterministically rather than relying on its absence.
+	c.(*client).probe = func(context.Context) (CompatibilityReport, error) {
+		return evaluateCompatibility(buildinfo.Pins().Scaleset, linkedScalesetModule{Version: "v0.4.0"}, true)
 	}
 
 	sess, err := c.Open(context.Background(), Fleet{
@@ -1256,8 +1262,8 @@ func TestResponseBodyBoundLimitPlusOneFailsClosedWithoutLeakOrRetry(t *testing.T
 		_, _ = w.Write(body)
 	}
 
-	retryable := newRetryableHTTPClient(5 * time.Second)
-	retryable.RetryMax = 0
+	retry := scaleset.DefaultRetryConfig()
+	retry.Max = 0
 	var logs bytes.Buffer
 	c, err := NewClient(ClientConfig{
 		GitHubConfigURL:       fs.configURL("owner/repository"),
@@ -1266,16 +1272,15 @@ func TestResponseBodyBoundLimitPlusOneFailsClosedWithoutLeakOrRetry(t *testing.T
 		OperationTimeout:      5 * time.Second,
 		ResponseHeaderTimeout: 5 * time.Second,
 		MaxResponseBytes:      responseBodyTestLimit,
-		retryableHTTPClient:   retryable,
+		httpClient:            newHTTPClient(5 * time.Second),
+		retryConfig:           &retry,
+		logger:                slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
 	forceCompatibleProbe(t, c)
 	sess := openTestSession(t, c)
-	// actions/scaleset installs its own discard logger while Open constructs
-	// the session client, so attach the capture after Open to observe Poll.
-	retryable.Logger = log.New(&logs, "", 0)
 
 	_, err = sess.Poll(context.Background(), 0, 10)
 	if !errors.Is(err, ErrResponseTooLarge) {
@@ -1513,28 +1518,96 @@ func TestResponseBodyBoundClosesUnderlyingBodyOnOverflow(t *testing.T) {
 	}
 }
 
-func TestResponseBodyBoundPrecedesExistingHookAndIgnoresMisleadingContentLength(t *testing.T) {
-	underlying := &closeTrackingReadCloser{
-		Reader: strings.NewReader(strings.Repeat("x", int(responseBodyTestLimit)+1)),
-	}
-	resp := &http.Response{
-		Body:          underlying,
-		ContentLength: 1,
-	}
-	retryable := newRetryableHTTPClient(5 * time.Second)
-	var previousHookErr error
-	retryable.ResponseLogHook = func(_ retryablehttp.Logger, got *http.Response) {
-		_, previousHookErr = io.ReadAll(got.Body)
-	}
+type responseRoundTripper func(*http.Request) (*http.Response, error)
 
-	boundRetryableResponseBodies(retryable, responseBodyTestLimit)
-	retryable.ResponseLogHook(nil, resp)
+func (f responseRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-	if !errors.Is(previousHookErr, ErrResponseTooLarge) {
-		t.Fatalf("existing response hook read: err = %v, want ErrResponseTooLarge", previousHookErr)
+func TestResponseBodyBoundPrecedesRetryAndIgnoresMisleadingContentLength(t *testing.T) {
+	underlying := &closeTrackingReadCloser{Reader: strings.NewReader(strings.Repeat("x", int(responseBodyTestLimit)+1))}
+	client := &boundedHTTPClient{
+		client: &http.Client{Transport: responseRoundTripper(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 403, Body: underlying, ContentLength: 1}, nil
+		})}, maxBytes: responseBodyTestLimit,
+	}
+	req, err := http.NewRequest(http.MethodGet, "https://example.invalid", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if resp != nil || !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("response = %v error = %v, want nil and ErrResponseTooLarge", resp, err)
+	}
+	if retry, policyErr := shouldRetryBoundedResponse(req.Context(), resp, err); retry || !errors.Is(policyErr, ErrResponseTooLarge) {
+		t.Fatalf("retry=%v policyErr=%v", retry, policyErr)
 	}
 	if underlying.closeCalls != 1 {
-		t.Fatalf("underlying Close calls after misleading Content-Length overflow = %d, want 1", underlying.closeCalls)
+		t.Fatalf("underlying close calls = %d, want 1", underlying.closeCalls)
+	}
+}
+
+// Use the actual pinned SDK and immutable wire fixtures over a synthetic
+// transport; no socket, external account, or credential participates.
+func newSyntheticTransportFixture(t *testing.T) (*fixtureServer, *http.Client) {
+	t.Helper()
+	fs := &fixtureServer{
+		t: t, srv: &httptest.Server{URL: "https://fixture.invalid"},
+		groupBody:    readFixture(t, "runner_group_default.json"),
+		scaleSetBody: readFixture(t, "runner_scale_set_single_label.json"),
+		jitBody:      readFixture(t, "jit_config.json"), jitStatus: http.StatusOK,
+		runnerBody: readFixture(t, "runner_reference.json"), runnerStatus: http.StatusOK,
+	}
+	fs.mqGetHandler = fs.defaultEmptyMessageHandler
+	fs.mqDelHandler = fs.defaultDeleteMessageHandler
+	fs.acquireHandler = fs.defaultAcquireHandler
+	return fs, &http.Client{Transport: responseRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "fixture.invalid" {
+			t.Fatalf("unexpected synthetic URL host %q", req.URL.Host)
+		}
+		recorder := httptest.NewRecorder()
+		fs.dispatch(recorder, req)
+		return recorder.Result(), nil
+	})}
+}
+
+func TestV050SDKBodyLimitPrecedesRateLimitClassification(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusBadGateway, http.StatusForbidden, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprintf("status-%d", status), func(t *testing.T) {
+			fs, httpClient := newSyntheticTransportFixture(t)
+			retry := scaleset.DefaultRetryConfig()
+			retry.Max = 1
+			retry.WaitMin = time.Millisecond
+			retry.WaitMax = time.Millisecond
+			var calls int
+			fs.mqGetHandler = func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				if calls == 1 {
+					w.Header().Set("Retry-After", "1")
+					w.WriteHeader(status)
+					_, _ = w.Write(bytes.Repeat([]byte("x"), int(responseBodyTestLimit)+1))
+					return
+				}
+				if calls == 2 {
+					w.WriteHeader(http.StatusBadGateway)
+					_, _ = w.Write([]byte("bounded retryable response"))
+					return
+				}
+				_, _ = w.Write(paddedEmptyMessage(t, int(responseBodyTestLimit)))
+			}
+			c, err := NewClient(ClientConfig{GitHubConfigURL: fs.configURL("owner/repository"), PersonalAccessToken: "placeholder-pat", MaxResponseBytes: responseBodyTestLimit, httpClient: httpClient, retryConfig: &retry})
+			if err != nil {
+				t.Fatal(err)
+			}
+			forceCompatibleProbe(t, c)
+			sess := openTestSession(t, c)
+			if _, err = sess.Poll(context.Background(), 0, 10); !errors.Is(err, ErrResponseTooLarge) || calls != 1 {
+				t.Fatalf("oversized poll calls=%d err=%v", calls, err)
+			}
+			batch, err := sess.Poll(context.Background(), 0, 10)
+			if err != nil || batch.MessageID != 101 || calls != 3 {
+				t.Fatalf("bounded retry after overflow calls=%d messageID=%d err=%v", calls, batch.MessageID, err)
+			}
+		})
 	}
 }
 
@@ -2135,21 +2208,9 @@ func TestRunnerLookupIdentityMismatchesRejected(t *testing.T) {
 // TestProbeCompatibleWithPinnedLiveBuild proves Probe's happy path against
 // a genuinely COMPILED binary (`go build`), not the `go test` binary.
 //
-// This distinction is load-bearing: empirically, `go test` binaries in
-// this toolchain report an EMPTY runtime/debug.BuildInfo.Deps list even
-// when the package under test imports actions/scaleset directly, while an
-// ordinary `go build` binary that imports it correctly reports
-// `github.com/actions/scaleset v0.4.0` in Deps (verified directly against
-// this repo's module graph while diagnosing this test -- see this task's
-// report). Calling Probe() in-process here would therefore always
-// observe found=false regardless of whether the ADAPTER's logic is
-// correct, which is exactly the kind of false negative (or false
-// positive, had the test been written to tolerate it) this task must not
-// ship. So this test builds and runs a real, tiny helper binary under the
-// module tree (required so it can import the internal package) and
-// asserts on ITS printed CompatibilityReport -- proving the actual
-// runtime/debug.ReadBuildInfo()-based gate a production controller binary
-// will see.
+// Earlier toolchains' test binaries could omit dependencies from build info.
+// Keep the production-style helper check independent of incidental test binary
+// metadata, which is not the exact controller executable we ship.
 func TestProbeCompatibleWithPinnedLiveBuild(t *testing.T) {
 	moduleRoot := findModuleRoot(t)
 	helperDir := filepath.Join(moduleRoot, "internal", "githubscale", "testdata", "zz_liveprobe_helper")
@@ -2186,7 +2247,7 @@ func main() {
 	binPath := filepath.Join(t.TempDir(), "zz_liveprobe_helper")
 	buildCmd := exec.Command("go", "build", "-o", binPath, "./internal/githubscale/testdata/zz_liveprobe_helper")
 	buildCmd.Dir = moduleRoot
-	buildCmd.Env = append(os.Environ(), "GOTOOLCHAIN=go1.26.12")
+	buildCmd.Env = append(os.Environ(), "GOTOOLCHAIN=go1.27.5")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build helper: %v\n%s", err, out)
 	}
@@ -2466,7 +2527,7 @@ func TestJITConfigEncodedFieldIsPointerForCopySafety(t *testing.T) {
 
 // ---------------------------------------------------------------------
 // Ack discipline (Step 4): Poll -> (caller persists) -> Ack, proven with a
-// fake Session. The real v040Session's half of this contract -- Poll
+// fake Session. The real v050Session's half of this contract -- Poll
 // itself never calling DeleteMessage -- is proven separately against the
 // live fixture server in TestTranslateBatchAllFourMessageTypes and
 // TestRedeliveryUnackedMessageReappearsOnNextPoll (both assert

@@ -1,11 +1,13 @@
 package githubscale
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,14 +16,13 @@ import (
 	"time"
 
 	"github.com/actions/scaleset"
-	"github.com/hashicorp/go-retryablehttp"
 )
 
 // DefaultOperationTimeout bounds every per-operation context deadline this
 // adapter applies to a Poll, Acquire, GenerateJIT, or runner call when the
 // caller's own context has no earlier deadline (context.WithTimeout always
 // keeps the EARLIER of two deadlines, so a caller-supplied tighter deadline
-// is still honored -- see withOperationDeadline in adapter_v040.go).
+// is still honored -- see withOperationDeadline in adapter_v050.go).
 const DefaultOperationTimeout = 30 * time.Second
 
 // DefaultResponseHeaderTimeout bounds the underlying HTTP transport's wait
@@ -69,12 +70,11 @@ type ClientConfig struct {
 	// any scale-set HTTP response may deliver to the pinned client.
 	MaxResponseBytes int64
 
-	// retryableHTTPClient is a test-only escape hatch letting
-	// adapter_contract_test.go substitute a fully custom retryable HTTP
-	// client (for example one whose transport dials an httptest server
-	// with a very short response-header timeout). Production callers must
-	// never set this; it is unexported so they cannot.
-	retryableHTTPClient *retryablehttp.Client
+	// Test-only overrides are unexported; production uses the same bounded
+	// client and retry policy for all upstream operations.
+	httpClient  *http.Client
+	retryConfig *scaleset.RetryConfig
+	logger      *slog.Logger
 }
 
 // client is Client's only production implementation: a pinned wrapper
@@ -119,11 +119,17 @@ func NewClient(cfg ClientConfig) (Client, error) {
 		headerTimeout = DefaultResponseHeaderTimeout
 	}
 
-	retryable := cfg.retryableHTTPClient
-	if retryable == nil {
-		retryable = newRetryableHTTPClient(headerTimeout)
+	httpClient := cfg.httpClient
+	if httpClient == nil {
+		httpClient = newHTTPClient(headerTimeout)
 	}
-	boundRetryableResponseBodies(retryable, cfg.MaxResponseBytes)
+	retry := scaleset.DefaultRetryConfig()
+	if cfg.retryConfig != nil {
+		retry = *cfg.retryConfig
+	}
+	// A body failure occurs after headers arrive: never repeat an ambiguous
+	// completed mutation, and never retry an oversized response.
+	retry.ShouldRetry = shouldRetryBoundedResponse
 
 	upstream, err := scaleset.NewClientWithPersonalAccessToken(
 		scaleset.NewClientWithPersonalAccessTokenConfig{
@@ -136,7 +142,9 @@ func NewClient(cfg ClientConfig) (Client, error) {
 				CommitSHA: cfg.CommitSHA,
 			},
 		},
-		scaleset.WithRetryableHTTPClint(retryable),
+		scaleset.WithHTTPClient(&boundedHTTPClient{client: httpClient, maxBytes: cfg.MaxResponseBytes}),
+		scaleset.WithRetry(retry),
+		scaleset.WithLogger(cfg.logger),
 	)
 	if err != nil {
 		return nil, sanitizeUpstreamError(context.Background(), "NewClient: initialize upstream client", err)
@@ -252,121 +260,68 @@ func (b *boundedResponseBody) Close() error {
 	return b.closeErr
 }
 
-func boundRetryableResponseBodies(client *retryablehttp.Client, maxBytes int64) {
-	previousRequestHook := client.RequestLogHook
-	previousResponseHook := client.ResponseLogHook
-	var retryAttempt int
-	var shouldRetry bool
-
-	// actions/scaleset v0.4.0 requires HTTPClient.Transport to remain exactly
-	// *http.Transport, and it replaces CheckRetry while refreshing its admin
-	// connection. RequestLogHook is the stable point immediately before each
-	// attempt: wrap the then-current retry policy for one invocation, record
-	// its decision, and restore it before calling through.
-	client.RequestLogHook = func(logger retryablehttp.Logger, req *http.Request, attempt int) {
-		if previousRequestHook != nil {
-			previousRequestHook(logger, req, attempt)
-		}
-		retryAttempt = attempt
-		shouldRetry = false
-		checkRetry := client.CheckRetry
-		client.CheckRetry = func(ctx context.Context, resp *http.Response, err error) (bool, error) {
-			client.CheckRetry = checkRetry
-			shouldRetry, err = checkRetry(ctx, resp, err)
-			return shouldRetry, err
-		}
-	}
-
-	client.ResponseLogHook = func(logger retryablehttp.Logger, resp *http.Response) {
-		if resp != nil && resp.Body != nil {
-			resp.Body = newBoundedResponseBody(resp.Body, maxBytes)
-		}
-
-		// A response the pinned retry policy would retry must be drained here
-		// so an over-limit byte can stop that retry before another network
-		// attempt. Bounded retryable bodies are discarded exactly as
-		// retryablehttp would discard them; non-retryable bodies remain
-		// streaming for the pinned client's eager reader.
-		if shouldRetry && resp != nil && resp.Body != nil {
-			errorHandler := client.ErrorHandler
-			switch {
-			case retryAttempt >= client.RetryMax:
-				// retryablehttp normally converts a final retryable status
-				// into its own error before the pinned eager reader sees the
-				// response. Pass the final response through so that same
-				// bounded reader remains the single body-reading path.
-				client.ErrorHandler = func(resp *http.Response, _ error, _ int) (*http.Response, error) {
-					client.ErrorHandler = errorHandler
-					return resp, nil
-				}
-
-			default:
-				_, readErr := io.Copy(io.Discard, resp.Body)
-				if !errors.Is(readErr, ErrResponseTooLarge) {
-					_ = resp.Body.Close()
-					resp.Body = http.NoBody
-					break
-				}
-
-				retryMax := client.RetryMax
-				client.RetryMax = retryAttempt
-				client.ErrorHandler = func(resp *http.Response, _ error, _ int) (*http.Response, error) {
-					client.RetryMax = retryMax
-					client.ErrorHandler = errorHandler
-					if resp != nil && resp.Body != nil {
-						_ = resp.Body.Close()
-					}
-					return nil, ErrResponseTooLarge
-				}
-			}
-		}
-
-		if previousResponseHook != nil {
-			previousResponseHook(logger, resp)
-		}
-	}
+// boundedHTTPClient checks the decompressed body before the SDK can classify
+// its status or choose to retry. The SDK eagerly buffers every response; the
+// adapter limits that input on success, error, token refresh, and rate limit.
+type boundedHTTPClient struct {
+	client   scaleset.HTTPClient
+	maxBytes int64
 }
 
-// newRetryableHTTPClient builds a retryablehttp.Client whose underlying
-// transport carries explicit dial, TLS-handshake, and
-// response-header timeouts, so a server that accepts a connection and then
-// never responds cannot hang a call past headerTimeout regardless of
-// whether the caller's context has a deadline.
-//
-// This is a defense-in-depth layer, not the primary bound: the PRIMARY
-// bound on every call is the per-operation context deadline
-// withOperationDeadline applies in adapter_v040.go, which every Poll,
-// Acquire, GenerateJIT, and runner call is wrapped in. Note that this
-// function intentionally leaves the returned client's own HTTPClient.Timeout
-// (an overall per-request budget covering the full round trip, including
-// body read) at its zero value; when this client is handed to
-// scaleset.WithRetryableHTTPClint, upstream's own
-// httpClientOption.newRetryableHTTPClient back-fills that zero value with
-// its own 5-minute default (see scaleset's common_client.go) -- a value
-// this adapter never relies on, since the per-operation context deadline
-// is always the binding constraint in practice.
-func newRetryableHTTPClient(headerTimeout time.Duration) *retryablehttp.Client {
+type responseBodyError struct{ cause error }
+
+func (e *responseBodyError) Error() string { return "githubscale: response body read or close failed" }
+func (e *responseBodyError) Unwrap() error { return e.cause }
+
+func (c *boundedHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return resp, err
+	}
+	if resp == nil || resp.Body == nil {
+		return nil, &responseBodyError{cause: io.ErrUnexpectedEOF}
+	}
+	bounded := newBoundedResponseBody(resp.Body, c.maxBytes)
+	body, err := io.ReadAll(io.LimitReader(bounded, c.maxBytes))
+	if err == nil && int64(len(body)) == c.maxBytes {
+		// Read the limit-plus-one byte through bounded, which closes and
+		// returns ErrResponseTooLarge if the response is oversized.
+		var probe [1]byte
+		if _, probeErr := io.ReadFull(bounded, probe[:]); probeErr != io.EOF {
+			err = probeErr
+		}
+	}
+	closeErr := bounded.Close()
+	if err != nil || closeErr != nil {
+		// Return no response so SDK's special status/rate-limit retry paths
+		// cannot override the non-retryable body failure policy.
+		return nil, &responseBodyError{cause: errors.Join(err, closeErr)}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
+}
+
+func shouldRetryBoundedResponse(ctx context.Context, resp *http.Response, err error) (bool, error) {
+	var bodyErr *responseBodyError
+	if errors.As(err, &bodyErr) {
+		return false, err
+	}
+	return scaleset.DefaultShouldRetry(ctx, resp, err)
+}
+
+// Keep explicit network timeouts. The per-operation context remains the
+// overall request, retry and body-read deadline; the HTTP client introduces
+// no shorter total budget for long polling.
+func newHTTPClient(headerTimeout time.Duration) *http.Client {
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout: 10 * time.Second,
-		}).DialContext,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSClientConfig:       &tls.Config{},
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: headerTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
-
-	rc := retryablehttp.NewClient()
-	rc.HTTPClient = &http.Client{Transport: transport}
-	rc.RetryMax = 4
-	rc.RetryWaitMax = 30 * time.Second
-	// Discard retryablehttp's default logger; this adapter never wants
-	// upstream request/response bodies (which can carry job-controlled
-	// values) on a log stream it does not control the redaction of.
-	rc.Logger = nil
-
-	return rc
+	return &http.Client{Transport: transport}
 }
 
 // Open implements Client.
@@ -420,7 +375,7 @@ func (c *client) Open(ctx context.Context, fleet Fleet) (Session, error) {
 		return nil, sanitizeUpstreamError(cctx, "open: create message session", err)
 	}
 
-	return &v040Session{
+	return &v050Session{
 		upstreamClient:  c.upstream,
 		upstreamSession: sessionClient,
 		scaleSetID:      scaleSet.ID,

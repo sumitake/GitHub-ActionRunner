@@ -632,19 +632,19 @@ func observeRelayObjects(
 			errors.New("broker-dialer: relay socket invalid")
 	}
 	return hostruntime.DirectoryIdentity{
-			Device: uint64(directoryStat.Dev),
-			Inode:  directoryStat.Ino,
-			UID:    directoryStat.Uid,
-			GID:    directoryStat.Gid,
-			Mode:   uint32(directoryStat.Mode) & 0o777,
-		}, hostruntime.SocketIdentity{
-			Name:   "https.sock",
-			Device: uint64(socketStat.Dev),
-			Inode:  socketStat.Ino,
-			UID:    socketStat.Uid,
-			GID:    socketStat.Gid,
-			Mode:   uint32(socketStat.Mode) & 0o777,
-		}, nil
+		Device: uint64(directoryStat.Dev),
+		Inode:  directoryStat.Ino,
+		UID:    directoryStat.Uid,
+		GID:    directoryStat.Gid,
+		Mode:   uint32(directoryStat.Mode) & 0o777,
+	}, hostruntime.SocketIdentity{
+		Name:   "https.sock",
+		Device: uint64(socketStat.Dev),
+		Inode:  socketStat.Ino,
+		UID:    socketStat.Uid,
+		GID:    socketStat.Gid,
+		Mode:   uint32(socketStat.Mode) & 0o777,
+	}, nil
 }
 
 func observeSocketPath(path string) (brokerPathIdentity, error) {

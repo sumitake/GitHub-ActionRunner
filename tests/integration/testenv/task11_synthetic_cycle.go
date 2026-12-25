@@ -407,23 +407,23 @@ func task11SyntheticRecoveryBinding(
 	broker := identities.BrokerID != ""
 	runner := identities.RunnerID != ""
 	return hostruntime.RecoverySpec{
-			SlotIdentity:      cycle.Composition.SlotIdentity,
-			BuildID:           primary.Runtime.BuildID,
-			FleetGeneration:   primary.Runtime.FleetGeneration,
-			AdapterName:       cycle.Composition.AdapterName,
-			BrokerName:        cycle.Composition.BrokerName,
-			RunnerName:        cycle.Composition.RunnerName,
-			ExpectedAdapterID: identities.AdapterID,
-			ExpectedBrokerID:  identities.BrokerID,
-			ExpectedRunnerID:  identities.RunnerID,
-			RelayParent:       filepath.Join(cycle.Root, "relay"),
-			AuthorityParent:   filepath.Join(cycle.Root, "authority"),
-		}, hostruntime.ManagedObservation{
-			AdapterPresent: adapter,
-			AdapterRunning: adapter,
-			BrokerPresent:  broker,
-			BrokerRunning:  broker,
-			RunnerPresent:  runner,
-			RunnerRunning:  runner,
-		}, nil
+		SlotIdentity:      cycle.Composition.SlotIdentity,
+		BuildID:           primary.Runtime.BuildID,
+		FleetGeneration:   primary.Runtime.FleetGeneration,
+		AdapterName:       cycle.Composition.AdapterName,
+		BrokerName:        cycle.Composition.BrokerName,
+		RunnerName:        cycle.Composition.RunnerName,
+		ExpectedAdapterID: identities.AdapterID,
+		ExpectedBrokerID:  identities.BrokerID,
+		ExpectedRunnerID:  identities.RunnerID,
+		RelayParent:       filepath.Join(cycle.Root, "relay"),
+		AuthorityParent:   filepath.Join(cycle.Root, "authority"),
+	}, hostruntime.ManagedObservation{
+		AdapterPresent: adapter,
+		AdapterRunning: adapter,
+		BrokerPresent:  broker,
+		BrokerRunning:  broker,
+		RunnerPresent:  runner,
+		RunnerRunning:  runner,
+	}, nil
 }

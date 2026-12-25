@@ -1,8 +1,8 @@
 // Package githubscale wraps the Public-Preview github.com/actions/scaleset
-// v0.4.0 client behind a pinned, internal contract. No upstream scaleset
+// v0.5.0 client behind a pinned, internal contract. No upstream scaleset
 // type ever crosses this package's exported surface: every exported type
 // below is this adapter's own canonical shape, translated from the
-// upstream wire types inside adapter_v040.go. Later controller tasks
+// upstream wire types inside adapter_v050.go. Later controller tasks
 // (admission, lifecycle) consume only these internal types -- Batch,
 // Offer, the job-lifecycle events, JITConfig, RunnerRef -- never
 // *scaleset.RunnerScaleSetMessage, *scaleset.RunnerScaleSetJitRunnerConfig,
@@ -54,7 +54,7 @@ type Fleet struct {
 // shapes (JobAvailable, JobAssigned, JobStarted, JobCompleted). It is the
 // translated, internal equivalent of scaleset.JobMessageBase -- every
 // field here has a same-named or renamed counterpart there; see
-// translateJobRef in adapter_v040.go for the exact mapping.
+// translateJobRef in adapter_v050.go for the exact mapping.
 type JobRef struct {
 	// RunnerRequestID is the acquisition-offer identity: a JobAvailable
 	// runner-request ID is an offer, not a promise (see
@@ -92,7 +92,7 @@ type Offer struct {
 
 	// AcquireJobURL is upstream diagnostic/informational metadata carried
 	// on JobAvailable; this adapter's Acquire always calls the pinned
-	// v0.4.0 AcquireJobs API directly (never this URL, and never upstream's
+	// v0.5.0 AcquireJobs API directly (never this URL, and never upstream's
 	// own listener package).
 	AcquireJobURL string
 }
@@ -147,7 +147,7 @@ type Statistics struct {
 // durably persisted whatever it needed from this Batch.
 type Batch struct {
 	// Empty is true when Poll observed no message at all (the upstream
-	// v0.4.0 API's documented (nil, nil) "nothing available" response).
+	// v0.5.0 API's documented (nil, nil) "nothing available" response).
 	// When Empty is true every other field is its zero value and there is
 	// nothing to Ack.
 	Empty bool
@@ -261,11 +261,11 @@ type Client interface {
 	Probe(ctx context.Context) (CompatibilityReport, error)
 }
 
-// Session is one fleet's live connection to the pinned v0.4.0 scale-set
+// Session is one fleet's live connection to the pinned v0.5.0 scale-set
 // API: message polling/acknowledgement/acquisition, JIT runner
 // configuration, and runner lookups. Every method takes an explicit
 // per-operation context deadline in addition to whatever deadline the
-// caller's ctx already carries (see adapter_v040.go's withOperationDeadline)
+// caller's ctx already carries (see adapter_v050.go's withOperationDeadline)
 // and the underlying HTTP transport carries its own response-header
 // timeout (see client.go's newHTTPTransport) -- neither Poll, Acquire,
 // GenerateJIT, nor any runner call can hang past those bounds.
@@ -343,8 +343,8 @@ var (
 
 	// ErrIncompatibleModuleVersion is returned by Probe when the linked
 	// actions/scaleset module version does not exactly match the pinned
-	// v0.4.0 this adapter was written against.
-	ErrIncompatibleModuleVersion = errors.New("githubscale: linked actions/scaleset module version does not match the pinned v0.4.0")
+	// v0.5.0 this adapter was written against.
+	ErrIncompatibleModuleVersion = errors.New("githubscale: linked actions/scaleset module version does not match the pinned v0.5.0")
 
 	// ErrBuildInfoUnavailable is returned by Probe when
 	// runtime/debug.ReadBuildInfo reports no build info at all (for
@@ -353,7 +353,7 @@ var (
 
 	// ErrUpstreamRequest is returned when a pinned upstream operation fails
 	// for a reason other than caller cancellation or a timeout. The adapter
-	// never wraps the original upstream error because actions/scaleset v0.4.0
+	// never wraps the original upstream error because actions/scaleset v0.5.0
 	// can embed arbitrary response bodies in that error.
 	ErrUpstreamRequest = errors.New("githubscale: upstream request failed")
 

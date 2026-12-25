@@ -235,30 +235,30 @@ func validAdapterSpec(t *testing.T) (AdapterSpec, DockerCLIConfig) {
 	brokerParent := filepath.Join(brokerRoot, "slot-000007", "broker")
 
 	return AdapterSpec{
-			Name:            "pghar-adapter-000007",
-			Image:           "sha256:" + strings.Repeat("a", 64),
-			BuildID:         strings.Repeat("b", 64),
-			FleetGeneration: 17,
-			SlotIdentity:    "slot-000007",
-			BrokerParent:    brokerParent,
-			User:            "65532:65532",
-			Seccomp:         seccomp,
-			Limits: ContainerLimits{
-				MilliCPU:        250,
-				MemoryBytes:     256 << 20,
-				MemorySwapBytes: 320 << 20,
-				PIDs:            64,
-				FileDescriptors: 256,
-				TmpfsBytes:      16 << 20,
-				ScratchBytes:    32 << 20,
-				LogBytes:        1 << 20,
-				LogFiles:        2,
-			},
-		}, DockerCLIConfig{
-			DockerPath:  "/usr/bin/docker",
-			BrokerRoot:  brokerRoot,
-			SeccompRoot: seccompRoot,
-		}
+		Name:            "pghar-adapter-000007",
+		Image:           "sha256:" + strings.Repeat("a", 64),
+		BuildID:         strings.Repeat("b", 64),
+		FleetGeneration: 17,
+		SlotIdentity:    "slot-000007",
+		BrokerParent:    brokerParent,
+		User:            "65532:65532",
+		Seccomp:         seccomp,
+		Limits: ContainerLimits{
+			MilliCPU:        250,
+			MemoryBytes:     256 << 20,
+			MemorySwapBytes: 320 << 20,
+			PIDs:            64,
+			FileDescriptors: 256,
+			TmpfsBytes:      16 << 20,
+			ScratchBytes:    32 << 20,
+			LogBytes:        1 << 20,
+			LogFiles:        2,
+		},
+	}, DockerCLIConfig{
+		DockerPath:  "/usr/bin/docker",
+		BrokerRoot:  brokerRoot,
+		SeccompRoot: seccompRoot,
+	}
 }
 
 func TestCreateNetworkAdapterUsesClosedIsolationArgv(t *testing.T) {

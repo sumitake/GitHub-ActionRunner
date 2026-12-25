@@ -915,9 +915,9 @@ func checkModuleAndLifecycle(t *testing.T, root string, tracked []string) {
 	module := string(mustRead(t, filepath.Join(root, "go.mod")))
 	for _, exact := range []string{
 		"module github.com/sumitake/portable-ghar\n",
-		"\ngo 1.26.0\n",
-		"\ntoolchain go1.26.12\n",
-		"github.com/actions/scaleset v0.4.0",
+		"\ngo 1.27.3\n",
+		"\ntoolchain go1.27.5\n",
+		"github.com/actions/scaleset v0.5.0",
 	} {
 		if !strings.Contains(module, exact) {
 			t.Errorf("go.mod missing exact anchor %q", exact)
