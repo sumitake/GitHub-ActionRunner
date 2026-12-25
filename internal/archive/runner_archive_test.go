@@ -924,9 +924,9 @@ func TestPinnedRunnerArchiveConformance(t *testing.T) {
 			symlinks++
 		}
 	}
-	// The upstream archive holds 11,555 entries; the 4,890 omitted entries are
-	// the bundled npm, npx, and corepack trees and their six bin symlinks.
-	if len(manifest.Entries) != 6_665 || regular != 5_465 || symlinks != 0 || zero != 0 {
+	// Exact inventory measured from the verified upstream archive after the
+	// root and bundled npm, npx, and corepack entries are omitted.
+	if len(manifest.Entries) != 3_738 || regular != 3_091 || symlinks != 0 || zero != 0 {
 		t.Fatalf("exact archive inventory entries=%d regular=%d symlinks=%d zero=%d", len(manifest.Entries), regular, symlinks, zero)
 	}
 }

@@ -180,7 +180,7 @@
         "path": "cmd/portable-ghar-runner-gate/main_test.go",
         "token": "version_bare",
         "count": 2,
-        "replace": false
+        "replace": true
       },
       {
         "path": "cmd/portable-ghar-runtime-lock/main_test.go",
@@ -300,7 +300,7 @@
         "path": "tests/integration/testenv/closed_command_test.go",
         "token": "version_bare",
         "count": 7,
-        "replace": false
+        "replace": true
       },
       {
         "path": "tests/integration/testenv/closed_runtime_scanner_test.go",
