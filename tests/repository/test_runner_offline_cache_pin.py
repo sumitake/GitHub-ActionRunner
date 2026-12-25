@@ -25,7 +25,7 @@ class OfflineSnapshotPins(unittest.TestCase):
         staged.write_text(source)
         return staged, [root / p for _, p in pins]
 
-    def invoke(self, script, root, snapshot='20261010T000000Z'):
+    def invoke(self, script, root, snapshot='20261224T000000Z'):
         return subprocess.run(['/bin/sh', str(script), str(root), snapshot], capture_output=True).returncode
 
     def test_hashes_bind_content_instead_of_asserted_directory_name(self):
@@ -47,5 +47,5 @@ class OfflineSnapshotPins(unittest.TestCase):
                     saved = root / 'saved'
                     inputs[0].rename(saved)
                     inputs[0].symlink_to(saved)
-                snapshot = '20261011T000000Z' if scenario == 'snapshot' else '20261010T000000Z'
+                snapshot = '20261225T000000Z' if scenario == 'snapshot' else '20261224T000000Z'
                 self.assertNotEqual(self.invoke(script, root, snapshot), 0)

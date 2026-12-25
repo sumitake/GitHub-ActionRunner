@@ -320,7 +320,7 @@ def validate_release_manifest(root):
     if (
         runtime["schema_version"] != 1
         or runtime["platform"] != "linux/amd64"
-        or runtime["debian_snapshot"] != "20261010T000000Z"
+        or runtime["debian_snapshot"] != "20261224T000000Z"
     ):
         reject("runtime manifest identity")
     validate_runner(runtime["runner_release"])
@@ -1668,7 +1668,7 @@ def main():
                 "GOCACHE": os.fspath(caches / "go-build"),
                 "GOMODCACHE": os.fspath(caches / "go-mod"),
                 "GOPATH": os.fspath(caches / "gopath"),
-                "GOTOOLCHAIN": "go1.26.11",
+                "GOTOOLCHAIN": "go1.26.12",
                 "SOURCE_DATE_EPOCH": str(source_epoch),
                 "TRIVY_CACHE_DIR": os.fspath(caches / "trivy"),
                 "SYFT_CHECK_FOR_APP_UPDATE": "false",

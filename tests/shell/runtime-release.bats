@@ -321,7 +321,7 @@ old = {
     "command_settings_sha256": "3" * 64,
 }
 new = {
-    "version_bare": "2.338.2",
+    "version_bare": "2.339.1",
     "linux_x64_sha256": "4" * 64,
     "source_commit": "5" * 40,
     "command_settings_sha256": "6" * 64,
@@ -517,7 +517,7 @@ PY
     ] and
     .runtime.schema_version == 1 and
     .runtime.platform == "linux/amd64" and
-    .runtime.debian_snapshot == "20261010T000000Z" and
+    .runtime.debian_snapshot == "20261224T000000Z" and
     [.runtime.binaries[].name] == [
       "portable-ghar",
       "portable-ghar-controller",
@@ -604,7 +604,7 @@ PY
   mkdir -m 700 "$WORK/bin"
 
   run bash -c '
-    exec env GOTOOLCHAIN=go1.26.11 \
+    exec env GOTOOLCHAIN=go1.26.12 \
       go run ./internal/buildinfo/cmd/portable-ghar-build-identity \
       "$1" "$2" 2>"$3"
   ' _ "$version" "$commit" "$WORK/build-identity.stderr"
@@ -615,7 +615,7 @@ PY
   run env \
     PGHAR_EXPECTED_BUILD_VERSION="$version" \
     PGHAR_EXPECTED_BUILD_COMMIT="$commit" \
-    GOTOOLCHAIN=go1.26.11 \
+    GOTOOLCHAIN=go1.26.12 \
     go test \
     -run '^TestLinkedIdentity$' \
     -count=1 \
@@ -627,7 +627,7 @@ PY
   run env \
     PGHAR_EXPECTED_BUILD_VERSION="$version" \
     PGHAR_EXPECTED_BUILD_COMMIT="$commit" \
-    GOTOOLCHAIN=go1.26.11 \
+    GOTOOLCHAIN=go1.26.12 \
     go test \
     -run '^TestLinkedIdentity$' \
     -count=1 \
@@ -637,7 +637,7 @@ PY
 
   while IFS="$(printf '\t')" read -r name package; do
     run bash -c '
-      exec env GOTOOLCHAIN=go1.26.11 \
+      exec env GOTOOLCHAIN=go1.26.12 \
         go list -json "$1" 2>"$2"
     ' _ "$package" "$WORK/go-list.stderr"
     [ "$status" -eq 0 ]
@@ -652,7 +652,7 @@ PY
       CGO_ENABLED=0 \
       GOOS=linux \
       GOARCH=amd64 \
-      GOTOOLCHAIN=go1.26.11 \
+      GOTOOLCHAIN=go1.26.12 \
       go build \
       -trimpath \
       -buildvcs=false \

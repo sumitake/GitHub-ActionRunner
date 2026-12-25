@@ -446,8 +446,8 @@ func validRuntimeScannerCaptureForTest() scannerSessionCapture {
 			{surfaceRunnerLogsStdout, closedRuntimeSurfaceRaw, nil},
 			{surfaceRunnerLogsStderr, closedRuntimeSurfaceRaw, nil},
 			{surfaceRunnerConformance, closedRuntimeSurfaceStructuredJSON, conformance},
-			{surfaceRunnerVerifyImage, closedRuntimeSurfaceRaw, []byte("2.338.2\n")},
-			{surfaceRunnerListenerVersion, closedRuntimeSurfaceRaw, []byte("2.338.2\n")},
+			{surfaceRunnerVerifyImage, closedRuntimeSurfaceRaw, []byte("2.339.1\n")},
+			{surfaceRunnerListenerVersion, closedRuntimeSurfaceRaw, []byte("2.339.1\n")},
 		},
 	}
 }

@@ -14,8 +14,8 @@ from pathlib import Path
 
 # Mirror of release/manifest.json runtime.runner_release. A unit test fails
 # when the two differ, so a runner bump there moves this value too.
-RUNNER_VERSION = "2.338.2"
-RUNNER_SHA256 = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
+RUNNER_VERSION = "2.339.1"
+RUNNER_SHA256 = "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
 RUNNER_URL = (
     "https://github.com/actions/runner/releases/download/"
     f"v{RUNNER_VERSION}/actions-runner-linux-x64-{RUNNER_VERSION}.tar.gz"

@@ -42,6 +42,16 @@ GITLEAKS_FINGERPRINTS = (
         "e2d3059198a160ecfb0a65b06cf607678692e625:"
         "internal/state/sqlite_test.go:generic-api-key:1070"
     ),
+    # Historical Secrets Manager reference UUID, not the secret value.
+    (
+        "d69b2233f624ba4348c601f8cab8c709071dfcfa:"
+        "infra/aws-overflow-watcher/tests/test_b1_b3.py:generic-api-key:597"
+    ),
+    # Historical synthetic test-double JIT sentinel, not a live credential.
+    (
+        "e1eace0488766bff9526db37b95d6a3a25a27b27:"
+        "infra/aws-overflow-watcher/tests/test_b1_b3.py:generic-api-key:28"
+    ),
 )
 
 

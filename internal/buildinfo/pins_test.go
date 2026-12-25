@@ -12,7 +12,7 @@ import (
 func TestPinsExactValues(t *testing.T) {
 	want := Manifest{
 		GoLanguageVersion: "1.26.0",
-		GoToolchain:       "go1.26.11",
+		GoToolchain:       "go1.26.12",
 		Scaleset: ModulePin{
 			Path:    "github.com/actions/scaleset",
 			Version: "v0.4.0",
@@ -29,9 +29,9 @@ func TestPinsExactValues(t *testing.T) {
 			Version: "v0.3.0",
 		},
 		UpstreamRunner: UpstreamRunnerPin{
-			Version:               "v2.338.2",
-			LinuxX64SHA256:        "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40",
-			SourceCommit:          "d1eb12d4b115c301201de27d667284e1a80f2ab5",
+			Version:               "v2.339.1",
+			LinuxX64SHA256:        "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f",
+			SourceCommit:          "2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6",
 			CommandSettingsSHA256: "937f6552579f7d1eeb0a6d0201586781eb3e2e5ea2ab3878429076560e0cab08",
 		},
 		RunnerBaseImage: "debian:bookworm-slim@sha256:5ae3c39ebd15e229dcedd5cee596b2497182493d41ff162e824ba13fc1b2b867",
@@ -64,7 +64,7 @@ func TestPinsFieldTable(t *testing.T) {
 		want string
 	}{
 		{"go language version", p.GoLanguageVersion, "1.26.0"},
-		{"go toolchain", p.GoToolchain, "go1.26.11"},
+		{"go toolchain", p.GoToolchain, "go1.26.12"},
 		{"scaleset module path", p.Scaleset.Path, "github.com/actions/scaleset"},
 		{"scaleset version", p.Scaleset.Version, "v0.4.0"},
 		{"scaleset commit", p.Scaleset.Commit, "6ce025902cd964747a078c2aabe7340ebc667eca"},
@@ -74,9 +74,9 @@ func TestPinsFieldTable(t *testing.T) {
 		{"sqlite version", p.SQLite.Version, "v1.53.0"},
 		{"nftables module path", p.NFTables.Path, "github.com/google/nftables"},
 		{"nftables version", p.NFTables.Version, "v0.3.0"},
-		{"upstream runner version", p.UpstreamRunner.Version, "v2.338.2"},
-		{"upstream runner sha256", p.UpstreamRunner.LinuxX64SHA256, "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"},
-		{"upstream runner source commit", p.UpstreamRunner.SourceCommit, "d1eb12d4b115c301201de27d667284e1a80f2ab5"},
+		{"upstream runner version", p.UpstreamRunner.Version, "v2.339.1"},
+		{"upstream runner sha256", p.UpstreamRunner.LinuxX64SHA256, "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"},
+		{"upstream runner source commit", p.UpstreamRunner.SourceCommit, "2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6"},
 		{"upstream command settings sha256", p.UpstreamRunner.CommandSettingsSHA256, "937f6552579f7d1eeb0a6d0201586781eb3e2e5ea2ab3878429076560e0cab08"},
 		{"runner base image", p.RunnerBaseImage, "debian:bookworm-slim@sha256:5ae3c39ebd15e229dcedd5cee596b2497182493d41ff162e824ba13fc1b2b867"},
 		{"adapter image", p.AdapterImage, "scratch"},
