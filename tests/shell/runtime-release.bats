@@ -321,7 +321,7 @@ old = {
     "command_settings_sha256": "3" * 64,
 }
 new = {
-    "version_bare": "2.338.2",
+    "version_bare": "2.339.1",
     "linux_x64_sha256": "4" * 64,
     "source_commit": "5" * 40,
     "command_settings_sha256": "6" * 64,
@@ -517,7 +517,7 @@ PY
     ] and
     .runtime.schema_version == 1 and
     .runtime.platform == "linux/amd64" and
-    .runtime.debian_snapshot == "20261010T000000Z" and
+    .runtime.debian_snapshot == "20261224T000000Z" and
     [.runtime.binaries[].name] == [
       "portable-ghar",
       "portable-ghar-controller",

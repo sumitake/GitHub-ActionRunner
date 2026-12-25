@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 2
       - name: Set up Go
         id: go_setup
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: 1.26.12
           cache: false
@@ -40,7 +40,7 @@ jobs:
         run: go run ./fixture/main.go
       - name: Set up Node
         id: node_setup
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.18.0
       - name: Execute Node
@@ -80,7 +80,7 @@ jobs:
           cache: false
       - name: Initialize CodeQL
         id: codeql_init
-        uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: javascript-typescript
           source-root: fixture
@@ -88,14 +88,14 @@ jobs:
           threads: 1
       - name: Analyze CodeQL
         id: codeql_analyze
-        uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: portable-canary
           ram: 1024
           threads: 1
       - name: Review dependencies
         id: dependencies
-        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           base-ref: ${{ inputs.base_revision }}
           head-ref: ${{ github.sha }}

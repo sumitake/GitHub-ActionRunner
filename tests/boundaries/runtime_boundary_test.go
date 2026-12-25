@@ -1537,9 +1537,9 @@ func checkPinsSizingUpgradeAndFence(
 	t.Helper()
 	pins := string(mustRead(t, filepath.Join(root, "internal/buildinfo/pins.go")))
 	for _, anchor := range []string{
-		`Version:               "v2.338.2"`,
-		`LinuxX64SHA256:        "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"`,
-		`SourceCommit:          "d1eb12d4b115c301201de27d667284e1a80f2ab5"`,
+		`Version:               "v2.339.1"`,
+		`LinuxX64SHA256:        "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"`,
+		`SourceCommit:          "2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6"`,
 		`RunnerBaseImage: "debian:bookworm-slim@sha256:`,
 		`AdapterImage:    "scratch"`,
 		`BrokerImage:     "scratch"`,

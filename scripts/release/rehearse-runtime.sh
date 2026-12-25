@@ -320,7 +320,7 @@ def validate_release_manifest(root):
     if (
         runtime["schema_version"] != 1
         or runtime["platform"] != "linux/amd64"
-        or runtime["debian_snapshot"] != "20261010T000000Z"
+        or runtime["debian_snapshot"] != "20261224T000000Z"
     ):
         reject("runtime manifest identity")
     validate_runner(runtime["runner_release"])

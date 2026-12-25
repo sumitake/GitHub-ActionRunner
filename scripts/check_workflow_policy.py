@@ -71,24 +71,24 @@ from typing import Optional, Union
 # ---------------------------------------------------------------------------
 REVIEWED_ACTION_PINS: dict[str, tuple[str, str]] = {
     "actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", "v7.0.1"),
-    "actions/setup-go": ("b7ad1dad31e06c5925ef5d2fc7ad053ef454303e", "v7.0.0"),
-    "actions/setup-node": ("949feb2413d6458794dcd2491c4babbbce0c15c1", "v7.1.0"),
+    "actions/setup-go": ("d8cbb8045d7f43706b9177cceb36c1f91a6644d5", "v7.1.0"),
+    "actions/setup-node": ("8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", "v7.2.0"),
     "actions/upload-artifact": ("cf430e030ddbb5b0abf93d22962f4752f3646cd9", "v7.0.2"),
     "docker/setup-buildx-action": ("f87e5991a6d7451dcb8d9637bfbc97413f497069", "v4.4.1"),
     "aquasecurity/trivy-action": ("ed142fd0673e97e23eac54620cfb913e5ce36c25", "v0.36.0"),
-    "github/codeql-action": ("24c54180a607b1449ed407dd24f251e4e9147c8d", "v4.38.3"),
+    "github/codeql-action": ("536ab0cf61cdc964bbc218ac93b5274e7c297b2c", "v4.39.7"),
     "actions/dependency-review-action": (
-        "a1d282b36b6f3519aa1f3fc636f609c47dddb294",
-        "v5.0.0",
+        "bbc44d14a204704ccc493733616cd1e93a0321ec",
+        "v5.0.1",
     ),
     "gitleaks/gitleaks-action": ("e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e", "v3.0.0"),
     "actions/attest": ("1e69f48acb82d1966a394da916b4c1698aa569d6", "v4.2.2"),
     "actions/create-github-app-token": (
-        "bcd2ba49218906704ab6c1aa796996da409d3eb1",
-        "v3.2.0",
+        "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+        "v3.4.0",
     ),
     "anchore/sbom-action": ("e22c389904149dbc22b58101806040fa8d37a610", "v0.24.0"),
-    "bats-core/bats-action": ("77d6fb60505b4d0d1d73e48bd035b55074bbfb43", "4.0.0"),
+    "bats-core/bats-action": ("3566550e0f594451ac0f58fcbfdeca93aa29a45e", "4.1.0"),
 }
 
 UNSAFE_TRIGGERS = frozenset({"pull_request_target"})

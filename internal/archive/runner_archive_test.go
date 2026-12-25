@@ -897,7 +897,7 @@ func TestPinnedRunnerArchiveConformance(t *testing.T) {
 	defer makeRunnerTreeRemovable(output)
 	verified, err := ExtractRunnerArchive(RunnerExtractOptions{
 		ArchivePath:        archivePath,
-		ExpectedSHA256:     "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40",
+		ExpectedSHA256:     "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f",
 		EvidenceGeneration: 1,
 		OutputDirectory:    output,
 	})
