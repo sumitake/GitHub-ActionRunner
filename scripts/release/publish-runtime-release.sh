@@ -228,8 +228,8 @@ def load_assets(root: pathlib.Path) -> dict[str, dict]:
         relative_seen.add(relative.as_posix())
         name = relative.name
         validate_basename(name)
-        if name.lower() == "runner.oci.tar":
-            reject("upstream runner bytes are not a publication asset")
+        if name.lower() in ("runner.oci.tar", "runner.spdx.json"):
+            reject("upstream runner image or inventory is not a publication asset")
         folded = name.lower()
         if name in assets or folded in folded_seen:
             reject("duplicate asset basename")

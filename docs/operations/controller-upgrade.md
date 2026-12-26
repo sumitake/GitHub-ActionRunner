@@ -72,10 +72,10 @@ Materialize it on an authorized Linux/amd64 build host using the
 [qualified upstream acquisition procedure](../../README.md#release-and-security).
 That procedure validates the source-bound attestation, downloads the exact
 official runner archive, and verifies the locally reproduced OCI archive
-against the attested reference. The target independently verifies every
-manifest, digest, platform, applicable distribution license, complete SBOM
-inventory, provenance subject, and immutable image identity before it accepts
-the candidate. Unresolved upstream-license inventory entries are not
+and complete SPDX inventory against the attested reference. The target
+independently verifies every manifest, digest, platform, applicable
+distribution license, complete SBOM inventory, provenance subject, and
+immutable image identity before it accepts the candidate. Unresolved upstream-license inventory entries are not
 redistribution authorization.
 
 Image identity is the content-addressed image ID: `sha256:` followed by the

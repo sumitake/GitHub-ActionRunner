@@ -248,10 +248,13 @@ The official GitHub runner is acquired directly at its admitted version, size,
 and SHA-256; its vendor binaries are not redistributed by this project.
 Candidate and product rehearsals independently build, inspect, scan, and
 inventory the full image. Published artifacts include the attested
-`runner-image.json` reference (archive SHA-256, exact size and OCI graph) and
-`sbom/runner.spdx.json`, not `images/runner.oci.tar`. Unresolved vendor-license
-entries remain visible in that inventory; the strict redistribution license
-gate still applies to every distributed artifact.
+`runner-image.json` reference (archive SHA-256, exact size and OCI graph, plus
+the complete runner SPDX inventory's size and SHA-256). Neither the vendor
+archive nor its detailed scanner inventory is distributed. Both are
+reproduced locally; unresolved license entries remain intact in the local
+inventory. The strict redistribution license and public sanitation gates
+still apply to every distributed artifact. Published SPDX inventories retain
+package and license data but omit nonportable local license hyperlinks.
 
 To materialize a qualified runner locally on a supported Linux/amd64 build host,
 download the release's `runtime-release.json` and `runner-release.json` from its
@@ -280,7 +283,7 @@ scripts/release/rehearse-runtime.sh \
 
 Use `--allow-current` only for a candidate at the admitted baseline version;
 for product mode omit it and verify against the `release.yml` signer workflow.
-The local-only output contains `runner.oci.tar`
+The local-only output contains `runner.oci.tar`, `runner.spdx.json`
 and a separate `publication/` evidence tree; the top-level directory is not
 a publication tree. Load or install only the verified local archive as part
 of the existing operator-controlled deployment procedure. This command does

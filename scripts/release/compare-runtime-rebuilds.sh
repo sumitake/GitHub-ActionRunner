@@ -121,6 +121,10 @@ def canonical_json(value):
     ).encode("utf-8")
 
 
+def canonical_spdx(value):
+    return (json.dumps(value, sort_keys=True, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
+
+
 def sha256_bytes(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -447,9 +451,9 @@ def validate_runner_image_reference(raw):
     reference = parse_json(raw)
     if (
         not isinstance(reference, dict)
-        or set(reference) != {"schema_version", "acquisition", "image"}
+        or set(reference) != {"schema_version", "acquisition", "image", "inventory"}
         or type(reference["schema_version"]) is not int
-        or reference["schema_version"] != 1
+        or reference["schema_version"] != 2
         or reference["acquisition"] != "official-upstream"
         or canonical_json(reference) != raw
     ):
@@ -467,41 +471,17 @@ def validate_runner_image_reference(raw):
     ):
         reject("runner image reference")
     validate_graph_claim(image["oci_graph"])
-    return image
-
-
-def validate_runner_inventory(raw, image):
-    value = parse_json(raw)
-    if not isinstance(value, dict):
-        reject("runner inventory")
-    packages, relationships = value.get("packages"), value.get("relationships")
-    document_id = value.get("SPDXID")
-    if (not isinstance(document_id, str) or not isinstance(packages, list)
-            or not isinstance(relationships, list)
-            or any(not isinstance(item, dict) for item in packages + relationships)):
-        reject("runner inventory")
-    describes = value.get("documentDescribes", [])
-    if not isinstance(describes, list):
-        reject("runner inventory")
-    roots = describes + [
-        row.get("relatedSpdxElement") for row in relationships
-        if row.get("spdxElementId") == document_id and row.get("relationshipType") == "DESCRIBES"
-    ]
-    if any(not isinstance(root, str) for root in roots) or len(set(roots)) != 1:
-        reject("runner inventory root")
-    root_id = roots[0]
-    matches = [row for row in packages if row.get("SPDXID") == root_id]
-    digest = image["oci_graph"]["manifest_digest"]
-    if len(matches) != 1:
-        reject("runner inventory root")
-    root = matches[0]
-    checksums = root.get("checksums")
-    if (root.get("primaryPackagePurpose") != "CONTAINER"
-            or root.get("versionInfo") != digest or not isinstance(checksums, list)
-            or any(not isinstance(item, dict) for item in checksums)
-            or [item.get("checksumValue") for item in checksums if item.get("algorithm") == "SHA256"]
-            != [digest.removeprefix("sha256:")]):
-        reject("runner inventory image identity")
+    inventory = reference["inventory"]
+    if (not isinstance(inventory, dict)
+            or set(inventory) != {"path", "type", "size", "sha256"}
+            or inventory["path"] != "sbom/runner.spdx.json"
+            or inventory["type"] != "sbom"
+            or type(inventory["size"]) is not int
+            or not 0 < inventory["size"] <= MAX_JSON
+            or not isinstance(inventory["sha256"], str)
+            or HEX64.fullmatch(inventory["sha256"]) is None):
+        reject("runner inventory reference")
+    return reference
 
 
 def validate_tree(argument):
@@ -592,11 +572,12 @@ def validate_tree(argument):
             if validate_oci(path) != graph:
                 reject("OCI graph mismatch")
         if subject_type in ("sbom", "source-sbom"):
-            if not relative.startswith("sbom/") or not relative.endswith(".spdx.json"):
+            if (not relative.startswith("sbom/") or not relative.endswith(".spdx.json")
+                    or relative == "sbom/runner.spdx.json"):
                 reject("SBOM path")
             raw = read_small(path)
             value = parse_json(raw)
-            if canonical_json(value) != raw:
+            if canonical_spdx(value) != raw:
                 reject("noncanonical SBOM")
         if subject_type == "notices":
             if relative != "notices/THIRD-PARTY-NOTICES.txt":
@@ -635,13 +616,8 @@ def validate_tree(argument):
         paths.append(relative)
         parsed_subjects[relative] = subject
 
-    if (parsed_subjects.get("runner-image.json", {}).get("type") != "runner-image-reference"
-            or parsed_subjects.get("sbom/runner.spdx.json", {}).get("type") != "sbom"):
-        reject("missing runner image reference or inventory")
-    validate_runner_inventory(
-        read_small(root / "sbom/runner.spdx.json"),
-        validate_runner_image_reference(read_small(root / "runner-image.json")),
-    )
+    if parsed_subjects.get("runner-image.json", {}).get("type") != "runner-image-reference":
+        reject("missing runner image and inventory reference")
     if paths != sorted(paths, key=lambda item: item.encode("utf-8")):
         reject("subject ordering")
     if kind == "candidate" and (source_archive_count or source_sbom_count):

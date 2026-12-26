@@ -90,6 +90,7 @@ class RehearsalStage(enum.Enum):
     SECURITY = "security"
     SBOM = "sbom"
     AUTHORITY = "authority"
+    AUTHORITY_SANITIZER = "authority-sanitizer"
     COMPARE = "compare"
     CLEANUP = "cleanup"
 
@@ -234,6 +235,12 @@ def canonical_json(value):
         json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         + "\n"
     ).encode("utf-8")
+
+
+def canonical_spdx(value):
+    # Keep deterministic SPDX readable, and bound the line-oriented public scan
+    # to JSON fields rather than a multi-megabyte single line.
+    return (json.dumps(value, sort_keys=True, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
 
 
 def sha256_bytes(raw):
@@ -1157,7 +1164,21 @@ def normalize_spdx(raw_path, output_path, subject, digest, source_epoch, first_p
             if not isinstance(value[key], list):
                 reject("SPDX array")
             value[key] = sorted(value[key], key=function)
-    output_path.write_bytes(canonical_json(value))
+    if subject != "runner":
+        # Syft may emit nonportable file URIs as optional license-reference
+        # links. Keep license IDs, text and hashes, never publish build-local
+        # hyperlinks. Remote references and every package remain intact.
+        for license_info in value.get("hasExtractedLicensingInfos", []):
+            if "seeAlsos" in license_info:
+                links = license_info["seeAlsos"]
+                if not isinstance(links, list) or any(not isinstance(link, str) for link in links):
+                    reject("SPDX license links")
+                license_info["seeAlsos"] = [
+                    link for link in links if urllib.parse.urlsplit(link).scheme.lower() != "file"
+                ]
+                if not license_info["seeAlsos"]:
+                    del license_info["seeAlsos"]
+    output_path.write_bytes(canonical_spdx(value))
 
 
 def package_purl(package):
@@ -1280,7 +1301,7 @@ def generate_notices(sbom_rows, exceptions, output, subject_digests=None, *, ups
     if upstream_runner:
         lines[2:2] = [
             "Scope: distributed artifacts only. The separately acquired runner image is not distributed.",
-            "Its complete scanner inventory (including unresolved licenses) is in sbom/runner.spdx.json.",
+            "Its complete scanner inventory is bound by the runner-image.json reference and reproduced locally.",
             "",
         ]
     lines.extend("\t".join(row) for row in rows)
@@ -1527,31 +1548,35 @@ def add_subject(subjects, stage, relative, subject_type, graph=None):
 
 RUNNER_IMAGE_PATH = "images/runner.oci.tar"
 RUNNER_REFERENCE_PATH = "runner-image.json"
+RUNNER_SBOM_PATH = "sbom/runner.spdx.json"
 
 
 def reference_upstream_runner(stage, subjects, sbom_rows, subject_digests):
-    """Bind the locally built image and its SPDX inventory, never its bytes, for publication."""
+    """Bind the local image and full inventory without distributing either."""
     matches = [item for item in subjects if item["path"] == RUNNER_IMAGE_PATH]
+    inventories = [item for item in subjects if item["path"] == RUNNER_SBOM_PATH]
     rows = [(relative, path) for relative, path in sbom_rows if relative == RUNNER_IMAGE_PATH]
-    if len(matches) != 1 or len(rows) != 1:
+    if len(matches) != 1 or len(inventories) != 1 or len(rows) != 1:
         reject("runner image registry")
-    image = matches[0]
+    image, inventory = matches[0], inventories[0]
     if (
         image["type"] != "oci-image"
         or image["oci_graph"]["manifest_digest"] != "sha256:" + subject_digests[RUNNER_IMAGE_PATH]
+        or inventory["type"] != "sbom"
+        or rows[0][1] != stage / RUNNER_SBOM_PATH
     ):
         reject("runner image registry")
-    # The raw scanner inventory remains intact, including NOASSERTION. Since
-    # this image is not distributed, no redistribution license is asserted.
+    # Validate the full scanner inventory before binding it. Do not alter any
+    # vendor license assertions or publish vendor file/maintainer metadata.
     spdx_document_root(read_json(rows[0][1]), subject_digests[RUNNER_IMAGE_PATH])
-    if rows[0][1] != stage / "sbom/runner.spdx.json":
-        reject("runner SBOM path")
     (stage / RUNNER_REFERENCE_PATH).write_bytes(canonical_json({
-        "schema_version": 1,
+        "schema_version": 2,
         "acquisition": "official-upstream",
         "image": image,
+        "inventory": inventory,
     }))
     subjects.remove(image)
+    subjects.remove(inventory)
     add_subject(subjects, stage, RUNNER_REFERENCE_PATH, "runner-image-reference")
     return (
         [(relative, path) for relative, path in sbom_rows if relative != RUNNER_IMAGE_PATH],
@@ -1559,14 +1584,19 @@ def reference_upstream_runner(stage, subjects, sbom_rows, subject_digests):
     )
 
 
-def withhold_upstream_runner(stage, destination):
-    image = read_json(stage / RUNNER_REFERENCE_PATH)["image"]
-    runner_image = stage / RUNNER_IMAGE_PATH
+def withhold_upstream_runner(stage, destination, inventory_destination):
+    reference = read_json(stage / RUNNER_REFERENCE_PATH)
+    image, inventory = reference["image"], reference["inventory"]
+    runner_image, runner_sbom = stage / RUNNER_IMAGE_PATH, stage / RUNNER_SBOM_PATH
     if (runner_image.stat().st_size != image["size"]
             or sha256_file(runner_image) != image["sha256"]
-            or oci_graph(runner_image) != image["oci_graph"]):
-        reject("runner image reference mismatch")
+            or oci_graph(runner_image) != image["oci_graph"]
+            or runner_sbom.stat().st_size != inventory["size"]
+            or sha256_file(runner_sbom) != inventory["sha256"]):
+        reject("runner image or inventory reference mismatch")
+    spdx_document_root(read_json(runner_sbom), image["oci_graph"]["manifest_digest"].removeprefix("sha256:"))
     os.rename(runner_image, destination)
+    os.rename(runner_sbom, inventory_destination)
 
 
 def write_authority_files(
@@ -2373,6 +2403,12 @@ def main():
             "notices",
         )
 
+        # Full runner scans have passed. Keep the actual image and its intact
+        # full SPDX inventory in private scratch, outside the publication tree.
+        local_runner = work / "runner.oci.tar"
+        local_inventory = work / "runner.spdx.json"
+        withhold_upstream_runner(stage, local_runner, local_inventory)
+
         set_stage(RehearsalStage.AUTHORITY)
         write_authority_files(
             stage,
@@ -2416,6 +2452,7 @@ def main():
         }
         if actual_text != expected_text:
             reject("text authority registry")
+        set_stage(RehearsalStage.AUTHORITY_SANITIZER)
         sanitizer_command = ["python3", "scripts/sanitize_public.py"]
         for path in text_authorities:
             sanitizer_command.extend(["--generated", os.fspath(path)])
@@ -2458,10 +2495,6 @@ def main():
                 os.chmod(path, 0o555 if subject and subject["type"] == "binary" else 0o444)
 
         set_stage(RehearsalStage.COMPARE)
-        # No public workflow artifact may contain upstream runner bytes.
-        # Preserve the archive only inside this disposable work directory.
-        local_runner = work / "runner.oci.tar"
-        withhold_upstream_runner(stage, local_runner)
         comparator = clone / "scripts/release/compare-runtime-rebuilds.sh"
         run(
             [os.fspath(comparator), os.fspath(stage), os.fspath(stage)],
@@ -2482,6 +2515,7 @@ def main():
             local_output.mkdir(mode=0o700)
             os.rename(stage, local_output / "publication")
             os.rename(local_runner, local_output / "runner.oci.tar")
+            os.rename(local_inventory, local_output / "runner.spdx.json")
             stage = local_output
 
         set_stage(RehearsalStage.CLEANUP)
