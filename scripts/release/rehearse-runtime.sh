@@ -119,6 +119,33 @@ def report_image_failure(error):
         print(f"rehearse-runtime: image failure ordinal={image_position} phase={image_phase} reason={reason}", file=sys.stderr)
 
 
+def report_sanitizer_failure(log, public_paths):
+    # Publish no raw scanner lines or paths. Only fixed rule identifiers and
+    # the ordinal of an already registered publication subject leave scratch.
+    rules = frozenset({
+        "IP001", "HOST001", "URI001", "MAIL001", "DEPLOYID001", "DEPLOYID002",
+        "SECRET_PEM", "SECRET_SSHKEY", "SECRET_TOKEN", "SECRET_JWT", "SECRET_ASSIGN",
+        "PATH001", "ARCHIVE_UNSUPPORTED", "ARCHIVE_ENCRYPTED", "ARCHIVE_DEPTH",
+        "ARCHIVE_SYMLINK", "SIZE_LIMIT", "DECODE_FAIL", "GENERATED_MISSING",
+        "REPO_IDENTITY", "BINARY_UNALLOWLISTED", "SYMLINK_TRACKED",
+        "ENCODED_RESIDUAL",
+    })
+    positions = {"publication/" + path: i for i, path in enumerate(sorted(public_paths), 1)}
+    seen = set()
+    try:
+        with log.open("r", encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                path, _, rest = line.partition(":")
+                _line, _, rest = rest.partition(":")
+                rule, _, _detail = rest.partition(":")
+                if path in positions and rule in rules:
+                    seen.add((positions[path], rule))
+    except OSError:
+        return
+    for position, rule in sorted(seen)[:32]:
+        print(f"rehearse-runtime: public sanitizer ordinal={position} rule={rule}", file=sys.stderr)
+
+
 def set_stage(stage):
     if not isinstance(stage, RehearsalStage):
         raise TypeError("invalid rehearsal stage")
@@ -2453,16 +2480,23 @@ def main():
         if actual_text != expected_text:
             reject("text authority registry")
         set_stage(RehearsalStage.AUTHORITY_SANITIZER)
-        sanitizer_command = ["python3", "scripts/sanitize_public.py"]
+        sanitizer_command = [
+            "python3", "scripts/sanitize_public.py", "--generated-root", os.fspath(stage),
+        ]
         for path in text_authorities:
             sanitizer_command.extend(["--generated", os.fspath(path)])
-        run(
-            sanitizer_command,
-            cwd=clone,
-            env=env,
-            log=log,
-            timeout=600,
-        )
+        sanitizer_log = work / "public-sanitizer.log"
+        try:
+            run(
+                sanitizer_command,
+                cwd=clone,
+                env=env,
+                log=sanitizer_log,
+                timeout=600,
+            )
+        except RehearsalError:
+            report_sanitizer_failure(sanitizer_log, actual_text)
+            raise
         set_stage(RehearsalStage.SECURITY)
         run(
             [

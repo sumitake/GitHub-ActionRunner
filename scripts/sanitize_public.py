@@ -953,8 +953,15 @@ def scan_tracked(repo_root: Path) -> list[Finding]:
     return out
 
 
-def scan_generated_tree(root_path: Path, repo_root: Path) -> list[Finding]:
+def scan_generated_tree(root_path: Path, repo_root: Path, generated_root: Optional[Path] = None) -> list[Finding]:
     out: list[Finding] = []
+    if generated_root is not None:
+        # The build host's location is not a publication path. The declared
+        # root bounds the scan, and its relative paths are still scanned.
+        # Do not grant fixture exceptions to generated publication content.
+        if (root_path.is_symlink() or not root_path.absolute().is_relative_to(generated_root)
+                or root_path.resolve() != root_path.absolute()):
+            return [Finding("publication", "file", "DECODE_FAIL", "generated path outside declared root or unsafe", "")]
     root_path = root_path.resolve()
     if not root_path.exists():
         return [Finding(str(root_path), "file", "DECODE_FAIL", "--generated path does not exist", "")]
@@ -963,11 +970,15 @@ def scan_generated_tree(root_path: Path, repo_root: Path) -> list[Finding]:
     else:
         files = sorted(p for p in root_path.rglob("*") if p.is_file() or p.is_symlink())
     for abs_path in files:
-        try:
-            relpath = str(abs_path.relative_to(repo_root))
-        except ValueError:
-            relpath = str(abs_path)
-        fixture = is_fixture_path(relpath)
+        if generated_root is not None:
+            relpath = "publication/" + abs_path.relative_to(generated_root).as_posix()
+            fixture = False
+        else:
+            try:
+                relpath = str(abs_path.relative_to(repo_root))
+            except ValueError:
+                relpath = str(abs_path)
+            fixture = is_fixture_path(relpath)
         if abs_path.is_symlink():
             target = os.readlink(abs_path)
             out.append(Finding(relpath, "file", "SYMLINK_TRACKED", "generated-output symlink present (not followed; rejected)", target))
@@ -1260,6 +1271,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="sanitize_public.py")
     p.add_argument("--tracked", action="store_true", help="scan git-tracked files")
     p.add_argument("--generated", action="append", default=[], metavar="PATH", help="scan a generated-output path (repeatable)")
+    p.add_argument("--generated-root", metavar="PATH", help="declared publication root for generated-only scans; label paths relative to it")
     p.add_argument("--private-denylist", metavar="PATH", help="operator-supplied untracked denylist file (never in CI)")
     p.add_argument("--history", action="store_true", help="scan git history reachable from HEAD + ref and tag metadata")
     return p.parse_args(argv)
@@ -1283,6 +1295,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"{ALLOWLIST_FILENAME}:file:ALLOWLIST_INVALID: {exc}")
         return 1
 
+    generated_root = None
+    if args.generated_root is not None:
+        root = Path(args.generated_root).absolute()
+        if (args.tracked or args.history or args.private_denylist or not args.generated
+                or not root.is_dir() or root.is_symlink() or root.resolve() != root):
+            print("publication:file:DECODE_FAIL: invalid generated-only publication root")
+            return 1
+        generated_root = root
+
     ran_any = False
     findings: list[Finding] = []
 
@@ -1293,7 +1314,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     for g in args.generated:
         ran_any = True
-        findings += scan_generated_tree(Path(g), repo_root)
+        findings += scan_generated_tree(Path(g), repo_root, generated_root)
 
     if args.private_denylist:
         ran_any = True
