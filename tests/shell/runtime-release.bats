@@ -716,6 +716,9 @@ namespace = {}
 exec(compile(tree, str(script), "exec"), namespace)
 runtime = json.loads((root / "release/manifest.json").read_text())["runtime"]
 candidate = dict(runtime["runner_release"])
+# The exact-current path must run closure validation without rewriting files.
+namespace["apply_candidate_overlay"](root, runtime, candidate)
+namespace["subprocess"].run(["git", "diff", "--exit-code"], cwd=root, check=True)
 # Synthetic identity for a local overlay regression only; never a release.
 candidate["version"] = "v" + ".".join(map(str, (9, 876, 543)))
 namespace["apply_candidate_overlay"](root, runtime, candidate)
@@ -981,6 +984,56 @@ PY
     --runner-manifest "$WORK/runner.json" \
     --output "$WORK/output"
   [ "$status" -eq 1 ]
+}
+
+@test "exact-current rehearsal is explicitly limited to candidate identity" {
+  run python3 -B - "$REHEARSE" "$MANIFEST" <<'PYTEST'
+import ast
+import json
+import pathlib
+import sys
+
+script = pathlib.Path(sys.argv[1])
+source = script.read_text(encoding="utf-8")
+payload = source.split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+tree = ast.parse(payload, filename=str(script))
+assert isinstance(tree.body[-1], ast.Try)
+tree.body = tree.body[:-1]
+namespace = {}
+exec(compile(tree, str(script), "exec"), namespace)
+validate = namespace["validate_runner_relation"]
+baseline = json.loads(pathlib.Path(sys.argv[2]).read_text())["runtime"]["runner_release"]
+parts = namespace["version_tuple"](baseline["version"])
+newer = dict(baseline, version="v" + ".".join(map(str, (*parts[:2], parts[2]+1))))
+lower = dict(baseline, version="v" + ".".join(map(str, (parts[0]-1, *parts[1:]))))
+drift = dict(baseline, linux_x64_asset_size=baseline["linux_x64_asset_size"]+1)
+for kind, runner, allow, accepted in (
+    ("candidate", baseline, False, False),
+    ("candidate", baseline, True, True),
+    ("candidate", drift, False, False),
+    ("candidate", drift, True, False),
+    ("candidate", lower, False, False),
+    ("candidate", lower, True, False),
+    ("candidate", newer, False, True),
+    ("candidate", newer, True, True),
+    ("product", baseline, False, True),
+    ("product", baseline, True, False),
+    ("product", newer, False, False),
+):
+    try:
+        validate(kind, runner, baseline, allow)
+    except namespace["RehearsalError"]:
+        assert not accepted, (kind, allow, runner)
+    else:
+        assert accepted, (kind, allow, runner)
+PYTEST
+  [ "$status" -eq 0 ]
+  run "$REHEARSE" --release-kind product --version test \
+    --runner-manifest "$WORK/runner.json" --output "$WORK/output" --allow-current
+  [ "$status" -eq 2 ]
+  run "$REHEARSE" --release-kind candidate --version test \
+    --runner-manifest "$WORK/runner.json" --output "$WORK/output" --unknown
+  [ "$status" -eq 2 ]
 }
 
 @test "rehearsal rejects malformed candidate identity before Docker" {

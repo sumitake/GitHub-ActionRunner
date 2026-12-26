@@ -30,10 +30,13 @@ does not alter the live selector, drain a fleet, or change routing. GitHub
 hosted routing and the Worker-owned hold remain the continuity path throughout
 qualification and replacement.
 
-A break-glass observation is separately approved and uses the same fixed
-official source, immutable manifests, qualification gates, and external
-maintenance directives. It is not an operator-edited tag, file, URL, digest,
-or bypass around verification.
+The trusted, separately approved manual dispatch may also qualify the exact
+current official identity after an ordinary pin bump or security repair. It
+re-observes the same fixed official source, rejects downgrades and any
+same-version identity drift, and runs the identical build, scan, attestation
+and immutable publication gates. Automated dispatch remains strictly newer-only.
+Neither path permits an operator-edited tag, file, URL, digest, or bypass around
+verification or external maintenance directives.
 
 ## Runner payload and update window
 

@@ -166,7 +166,7 @@ SH
 run_observer() {
   run env PATH="$BIN:$PATH" "$SCRIPT" \
     --current-manifest "$WORK/current.json" \
-    --output "$WORK/out/candidate.json"
+    --output "$WORK/out/candidate.json" "$@"
 }
 
 @test "observer exists and is executable" {
@@ -271,17 +271,37 @@ PY
   run_observer
   [ "$status" -eq 3 ]
   [ ! -e "$WORK/out/candidate.json" ]
+
+  run_observer --allow-current
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  jq -cS .runtime.runner_release "$WORK/current.json" >"$WORK/expected.json"
+  cmp "$WORK/expected.json" "$WORK/out/candidate.json"
+  rm "$WORK/out/candidate.json"
+
+  export LATEST_COMMAND_BODY='drifted command settings'
+  run_observer --allow-current
+  [ "$status" -eq 1 ]
+  [ ! -e "$WORK/out/candidate.json" ]
 }
 
 @test "downgrade and equal-version identity drift fail closed" {
   export LATEST_VERSION=v2.334.9
-  run_observer
-  [ "$status" -eq 1 ]
-  [ ! -e "$WORK/out/candidate.json" ]
+  for flag in '' --allow-current; do
+    if [ -n "$flag" ]; then run_observer "$flag"; else run_observer; fi
+    [ "$status" -eq 1 ]
+    [ ! -e "$WORK/out/candidate.json" ]
+  done
 
   export LATEST_VERSION="$CURRENT_VERSION"
   run_observer
   [ "$status" -eq 1 ]
+  [ ! -e "$WORK/out/candidate.json" ]
+  run_observer --allow-current
+  [ "$status" -eq 1 ]
+  [ ! -e "$WORK/out/candidate.json" ]
+  run_observer --unknown
+  [ "$status" -eq 2 ]
   [ ! -e "$WORK/out/candidate.json" ]
 }
 
