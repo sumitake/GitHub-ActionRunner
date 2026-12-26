@@ -538,6 +538,22 @@ mutation_count() {
   [ ! -s "$FAKE_LOG" ]
 }
 
+@test "publisher refuses upstream runner inventory before network access" {
+  mkdir -p "$TREE/sbom"
+  printf 'upstream fixture\n' >"$TREE/sbom/runner.spdx.json"
+  chmod 444 "$TREE/sbom/runner.spdx.json"
+  chmod 644 "$TREE/provenance-subjects.json"
+  jq -cS --arg sha "$(file_sha256 "$TREE/sbom/runner.spdx.json")" \
+    --argjson size "$(wc -c <"$TREE/sbom/runner.spdx.json")" \
+    '.subjects += [{path:"sbom/runner.spdx.json",sha256:$sha,size:$size}]' \
+    "$TREE/provenance-subjects.json" >"$TREE/provenance.tmp"
+  mv "$TREE/provenance.tmp" "$TREE/provenance-subjects.json"
+  chmod 444 "$TREE/provenance-subjects.json"
+  run_product
+  [ "$status" -ne 0 ]
+  [ ! -s "$FAKE_LOG" ]
+}
+
 @test "publisher exists and is executable" {
   [ -x "$SCRIPT" ]
 }

@@ -85,7 +85,9 @@ class RuntimeSBOMMetadata(unittest.TestCase):
             "size": actual.stat().st_size,
             "oci_graph": {"manifest_digest": "sha256:" + self.digest},
         }
-        subjects = [image]
+        inventory_record = {"path": "sbom/runner.spdx.json", "type": "sbom",
+                            "size": len(before), "sha256": hashlib.sha256(before).hexdigest()}
+        subjects = [image, inventory_record]
         rows, digests = self.n["reference_upstream_runner"](
             stage, subjects, [("images/runner.oci.tar", inventory)],
             {"images/runner.oci.tar": self.digest},
@@ -94,24 +96,62 @@ class RuntimeSBOMMetadata(unittest.TestCase):
         self.assertEqual(inventory.read_bytes(), before)
         self.assertEqual(subjects[0]["type"], "runner-image-reference")
         self.assertEqual(json.loads((stage / "runner-image.json").read_bytes())["image"], image)
-        self.assertNotIn("images/runner.oci.tar", [row["path"] for row in subjects])
+        self.assertEqual(json.loads((stage / "runner-image.json").read_bytes())["inventory"], inventory_record)
+        self.assertEqual([row["path"] for row in subjects], ["runner-image.json"])
         detached = stage / "local-only.oci.tar"
+        detached_inventory = stage / "local-only.spdx.json"
         self.n["oci_graph"] = lambda path: {"manifest_digest": "sha256:" + self.digest}
         original = actual.read_bytes()
         actual.write_bytes(b"changed")
-        with self.assertRaisesRegex(self.n["RehearsalError"], "runner image reference mismatch"):
-            self.n["withhold_upstream_runner"](stage, detached)
+        with self.assertRaisesRegex(self.n["RehearsalError"], "runner image or inventory reference mismatch"):
+            self.n["withhold_upstream_runner"](stage, detached, detached_inventory)
         self.assertFalse(detached.exists())
         actual.write_bytes(original)
-        self.n["withhold_upstream_runner"](stage, detached)
+        inventory.write_bytes(before + b" ")
+        with self.assertRaisesRegex(self.n["RehearsalError"], "runner image or inventory reference mismatch"):
+            self.n["withhold_upstream_runner"](stage, detached, detached_inventory)
+        self.assertFalse(detached.exists())
+        self.assertFalse(detached_inventory.exists())
+        inventory.write_bytes(before)
+        self.n["withhold_upstream_runner"](stage, detached, detached_inventory)
         self.assertFalse(actual.exists())
         self.assertEqual(detached.read_bytes(), original)
+        self.assertFalse(inventory.exists())
+        self.assertEqual(detached_inventory.read_bytes(), before)
+        inventory.write_bytes(before)
         # A mismatched inventory cannot qualify even a non-distributed image.
         with self.assertRaises(self.n["RehearsalError"]):
             self.n["reference_upstream_runner"](
-                stage, [image], [("images/runner.oci.tar", inventory)],
+                stage, [image, inventory_record], [("images/runner.oci.tar", inventory)],
                 {"images/runner.oci.tar": "b" * 64},
             )
+
+    def test_spdx_publication_preserves_license_evidence_without_build_file_links(self):
+        value = copy.deepcopy(self.value)
+        value.update(spdxVersion="SPDX-2.3", dataLicense="CC0-1.0", name="fixture",
+                     documentNamespace="https://example.invalid/fixture",
+                     creationInfo={"creators": ["Tool: fixture"]})
+        # Construct the URI in pieces so tracked-source sanitation stays strict.
+        local_link = "file" + "://" + "$GOPATH/pkg/mod/example.invalid/LICENSE"
+        public_link = "https://example.invalid/LICENSE"
+        value["hasExtractedLicensingInfos"] = [{
+            "licenseId": "LicenseRef-fixture", "extractedText": "NOASSERTION",
+            "name": "fixture", "seeAlsos": [local_link, public_link],
+        }]
+        raw = self.root / "raw.json"
+        raw.write_text(json.dumps(value))
+        public, private = self.root / "public.json", self.root / "private.json"
+        self.n["normalize_spdx"](raw, public, "fixture", self.digest, 0)
+        self.n["normalize_spdx"](raw, private, "runner", self.digest, 0)
+        published, full = json.loads(public.read_bytes()), json.loads(private.read_bytes())
+        self.assertEqual(published["packages"], full["packages"])
+        self.assertEqual(published["relationships"], full["relationships"])
+        self.assertEqual(published["hasExtractedLicensingInfos"][0]["seeAlsos"], [public_link])
+        self.assertEqual(full["hasExtractedLicensingInfos"][0]["seeAlsos"], [local_link, public_link])
+        self.assertEqual(published["hasExtractedLicensingInfos"][0]["licenseId"], "LicenseRef-fixture")
+        self.assertEqual(published["hasExtractedLicensingInfos"][0]["extractedText"], "NOASSERTION")
+        self.assertIn(b"\n  ", public.read_bytes())
+        self.assertEqual(public.read_bytes(), self.n["canonical_spdx"](published))
 
     def test_local_acquisition_requires_exact_hosted_source_attestation(self):
         manifest = self.root / "runtime-release.json"

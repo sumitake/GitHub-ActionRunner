@@ -162,8 +162,14 @@ put(root / "bin/portable-ghar", b"\x7fELFfixture\n", 0o555)
 graph = make_oci(root / "images/network-adapter.oci.tar")
 image = root / "images/network-adapter.oci.tar"
 reference = {
-    "schema_version": 1,
+    "schema_version": 2,
     "acquisition": "official-upstream",
+    "inventory": {
+        "path": "sbom/runner.spdx.json",
+        "type": "sbom",
+        "size": 123,
+        "sha256": ("unverified" if variant == "bad-runner-inventory" else "4" * 64),
+    },
     "image": {
         "path": "images/runner.oci.tar",
         "type": "oci-image",
@@ -175,28 +181,9 @@ reference = {
 if variant == "bad-runner-reference":
     reference["image"]["sha256"] = "unverified"
 put(root / "runner-image.json", canonical(reference))
-put(
-    root / "sbom/runner.spdx.json",
-    canonical({
-        "SPDXID": "SPDXRef-DOCUMENT",
-        "spdxVersion": "SPDX-2.3",
-        "packages": [{
-            "SPDXID": "SPDXRef-runner",
-            "primaryPackagePurpose": "CONTAINER",
-            "versionInfo": graph["manifest_digest"],
-            "checksums": [{
-                "algorithm": "SHA256",
-                "checksumValue": ("f" * 64 if variant == "bad-runner-inventory"
-                                  else graph["manifest_digest"][7:]),
-            }],
-        }],
-        "relationships": [{
-            "spdxElementId": "SPDXRef-DOCUMENT",
-            "relationshipType": "DESCRIBES",
-            "relatedSpdxElement": "SPDXRef-runner",
-        }],
-    }),
-)
+put(root / "sbom/network-adapter.spdx.json", (
+    json.dumps({"SPDXID": "SPDXRef-DOCUMENT", "spdxVersion": "SPDX-2.3"},
+               sort_keys=True, ensure_ascii=True, indent=2) + "\n").encode())
 put(
     root / "notices/THIRD-PARTY-NOTICES.txt",
     b"Portable-GHAR Third-Party Notices\n",
@@ -222,7 +209,7 @@ for relative, kind in (
     ("notices/THIRD-PARTY-NOTICES.txt", "notices"),
     ("runner-release.json", "runner-manifest"),
     ("runner-image.json", "runner-image-reference"),
-    ("sbom/runner.spdx.json", "sbom"),
+    ("sbom/network-adapter.spdx.json", "sbom"),
 ):
     path = root / relative
     row = {
@@ -507,6 +494,7 @@ expected_values = (
     "security",
     "sbom",
     "authority",
+    "authority-sanitizer",
     "compare",
     "cleanup",
 )
@@ -1170,8 +1158,8 @@ PYTEST
 
   rm -rf "$WORK/b"
   write_runtime_tree "$WORK/b"
-  rm "$WORK/b/sbom/runner.spdx.json"
-  ln "$WORK/b/notices/THIRD-PARTY-NOTICES.txt" "$WORK/b/sbom/runner.spdx.json"
+  rm "$WORK/b/sbom/network-adapter.spdx.json"
+  ln "$WORK/b/notices/THIRD-PARTY-NOTICES.txt" "$WORK/b/sbom/network-adapter.spdx.json"
   run "$COMPARE" "$WORK/a" "$WORK/b"
   [ "$status" -eq 1 ]
 
@@ -1205,6 +1193,13 @@ PYTEST
   write_runtime_tree "$WORK/a"
   write_runtime_tree "$WORK/b"
   cp "$WORK/b/images/network-adapter.oci.tar" "$WORK/b/images/runner.oci.tar"
+  run "$COMPARE" "$WORK/a" "$WORK/b"
+  [ "$status" -eq 1 ]
+
+  rm -rf "$WORK/a" "$WORK/b"
+  write_runtime_tree "$WORK/a"
+  write_runtime_tree "$WORK/b"
+  cp "$WORK/b/sbom/network-adapter.spdx.json" "$WORK/b/sbom/runner.spdx.json"
   run "$COMPARE" "$WORK/a" "$WORK/b"
   [ "$status" -eq 1 ]
 
