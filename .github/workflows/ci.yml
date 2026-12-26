@@ -170,6 +170,10 @@ jobs:
         run: 'repository="$(pwd -P)"; scripts/prepare-task5-images.sh --generation "$GITHUB_RUN_ID" --ca-bundle "$repository/images/trust/build/ca-bundle.pem"'
       - name: Prepare Task 11 image context
         run: scripts/prepare-task11-images.sh --generation "$GITHUB_RUN_ID"
+      - name: Verify pinned release OCI export
+        env:
+          PGHAR_NATIVE_OCI: "1"
+        run: python3 -m unittest tests.repository.test_runtime_oci_transport.RuntimeOCITransport.test_native_release_oci_export
       - name: Run Linux and Docker release gate
         env:
           PGHAR_CHAOS_DOCKER: "1"
