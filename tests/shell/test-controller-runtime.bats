@@ -100,6 +100,12 @@ case "${1:-} ${2:-}" in
   *) exit 1 ;;
   esac
   ;;
+"run --rm")
+  [ "${3:-}" = --network ] && [ "${4:-}" = none ] &&
+    [ "${5:-}" = --user ] && [ "${6:-}" = 65532:65532 ] &&
+    [ "${7:-}" = --entrypoint ] && [ "${8:-}" = /bin/sh ] &&
+    [ "${9:-}" = portable-ghar-check-images:runner-a ] || exit 1
+  ;;
 "image rm")
   shift 2
   [ "${1:-}" = -f ] && shift
