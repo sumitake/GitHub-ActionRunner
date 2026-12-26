@@ -465,6 +465,11 @@ expected_values = (
     "source",
     "runner",
     "build",
+    "build-tools",
+    "build-contexts",
+    "build-gate",
+    "build-binaries",
+    "build-images",
     "security",
     "sbom",
     "authority",
@@ -481,6 +486,46 @@ assert namespace["unavailable_message"]("private diagnostic") == (
     "rehearse-runtime: unavailable stage=source"
 )
 PY
+  [ "$status" -eq 0 ]
+}
+
+@test "rehearsal forwards only closed runtime gate failure identifiers" {
+  run python3 -B - "$REHEARSE" <<'PYTEST'
+import ast
+import contextlib
+import io
+import json
+import pathlib
+import sys
+
+script = pathlib.Path(sys.argv[1])
+payload = script.read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+tree = ast.parse(payload, filename=str(script))
+assert isinstance(tree.body[-1], ast.Try)
+tree.body = tree.body[:-1]
+namespace = {}
+exec(compile(tree, str(script), "exec"), namespace)
+report = namespace["report_runtime_gate_failure"]
+base = {"schema_version": 1, "gate": "portable-ghar-controller-runtime",
+        "mode": "release", "status": "fail", "failed_stage": "bats"}
+for value, expected in (
+    (base, "rehearse-runtime: runtime gate failed stage=bats\n"),
+    ({**base, "failed_stage": "private-unknown-diagnostic"}, ""),
+    ({**base, "failed_stage": ["bats"]}, ""),
+    ({**base, "mode": "unit"}, ""),
+    ({**base, "status": "pass"}, ""),
+    ({**base, "schema_version": True}, ""),
+    (None, ""),
+):
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        report(json.dumps(value).encode())
+    assert stderr.getvalue() == expected
+stderr = io.StringIO()
+with contextlib.redirect_stderr(stderr):
+    report(b"unstructured private output")
+assert stderr.getvalue() == ""
+PYTEST
   [ "$status" -eq 0 ]
 }
 
