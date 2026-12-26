@@ -228,6 +228,13 @@ while [ "$i" -lt "$image_count" ]; do
       28) inspection_phase=listener-io ;;
       29) inspection_phase=listener-version ;;
       30) inspection_phase=listener-runtime ;;
+      31) inspection_phase=listener-launch ;;
+      32) inspection_phase=listener-signal ;;
+      33) inspection_phase=listener-network ;;
+      34) inspection_phase=listener-missing-file ;;
+      35) inspection_phase=listener-after-args ;;
+      36) inspection_phase=listener-command ;;
+      37) inspection_phase=listener-before-args ;;
       *) inspection_phase=container ;;
       esac
     fi

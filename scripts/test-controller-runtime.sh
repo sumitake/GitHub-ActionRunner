@@ -107,7 +107,7 @@ capture_failure_diagnostic() {
   if [ "$reason" = command-failed ]; then
     if [ "$identifier" = image-reproducibility ]; then
       local phase
-      phase="$(awk '/^check-images: runner inspection failed phase=(inputs|identity|layout|overlay-before|diagnostics|listener|listener-permission|listener-io|listener-version|listener-runtime|overlay-after|output|container)$/ {
+      phase="$(awk '/^check-images: runner inspection failed phase=(inputs|identity|layout|overlay-before|diagnostics|listener|listener-permission|listener-io|listener-version|listener-runtime|listener-launch|listener-signal|listener-network|listener-missing-file|listener-after-args|listener-command|listener-before-args|overlay-after|output|container)$/ {
         sub(/^.*phase=/, ""); print; exit
       }' "$log_path")" || phase=
       if [ -n "$phase" ]; then

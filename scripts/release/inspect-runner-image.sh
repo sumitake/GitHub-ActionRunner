@@ -23,27 +23,42 @@ mkdir -m 0700 /runner/_diag || exit 24
 if listener_version="$(/opt/actions-runner/bin/Runner.Listener --version 2>/runner/_diag/inspection.stderr)"; then
   test "$listener_version" = "$expected_version" || exit 29
 else
-  if {
-    printf '%s\n' "$listener_version"
-    cat /runner/_diag/inspection.stderr
-  } |
-    grep -Eqi 'permission to read the directory contents is required|permission denied|UnauthorizedAccessException|access to the path .* is denied'; then
+  listener_status=$?
+  # Certain startup errors are written only to the runner's private log.
+  # Match a fixed category; neither log content nor path is returned.
+  listener_has() {
+    {
+      printf '%s\n' "$listener_version"
+      cat /runner/_diag/inspection.stderr
+      for trace in /runner/_diag/Runner_*.log; do
+        if [ -f "$trace" ]; then cat "$trace"; fi
+      done
+    } | grep -Eqi "$1"
+  }
+  case "$listener_status" in
+  126 | 127) exit 31 ;;
+  esac
+  if [ "$listener_status" -ge 128 ]; then exit 32; fi
+  if listener_has 'permission to read the directory contents is required|permission denied|UnauthorizedAccessException|access to the path .* is denied'; then
     exit 27
   fi
-  if {
-    printf '%s\n' "$listener_version"
-    cat /runner/_diag/inspection.stderr
-  } |
-    grep -Eqi 'IOException|file already exists|could not find a part of the path|read-only file system'; then
+  if listener_has 'IOException|file already exists|could not find a part of the path|read-only file system'; then
     exit 28
   fi
-  if {
-    printf '%s\n' "$listener_version"
-    cat /runner/_diag/inspection.stderr
-  } |
-    grep -Eqi 'libicu|libssl|libhostfxr|libhostpolicy|GLIBC_|coreclr|runtime initialization'; then
+  if listener_has 'libicu|libssl|libhostfxr|libhostpolicy|GLIBC_|coreclr|runtime initialization'; then
     exit 30
   fi
+  if listener_has 'SocketException|HttpRequestException|Name or service not known|Temporary failure in name resolution'; then
+    exit 33
+  fi
+  if listener_has 'FileNotFoundException|DirectoryNotFoundException|DllNotFoundException|BadImageFormatException'; then
+    exit 34
+  fi
+  if listener_has 'Arguments parsed'; then
+    if listener_has 'ExecuteCommand'; then exit 36; fi
+    exit 35
+  fi
+  if listener_has 'Validating directory permissions for:'; then exit 37; fi
   exit 25
 fi
 test "$(/usr/local/bin/portable-ghar-runner-gate verify-image-overlay)" = "$expected_version" || exit 26
