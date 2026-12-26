@@ -72,6 +72,7 @@ SUBJECT_TYPES = {
     "sbom",
     "notices",
     "runner-manifest",
+    "runner-image-reference",
     "source-archive",
     "source-sbom",
 }
@@ -423,6 +424,86 @@ def validate_oci(path):
     }
 
 
+def validate_graph_claim(graph):
+    if (
+        not isinstance(graph, dict)
+        or set(graph) != OCI_GRAPH_KEYS
+        or any(
+            not isinstance(graph[key], str)
+            or DIGEST.fullmatch(graph[key]) is None
+            for key in ("index_digest", "manifest_digest", "config_digest")
+        )
+        or not isinstance(graph["layer_digests"], list)
+        or not graph["layer_digests"]
+        or any(
+            not isinstance(item, str) or DIGEST.fullmatch(item) is None
+            for item in graph["layer_digests"]
+        )
+    ):
+        reject("OCI graph claim")
+
+
+def validate_runner_image_reference(raw):
+    reference = parse_json(raw)
+    if (
+        not isinstance(reference, dict)
+        or set(reference) != {"schema_version", "acquisition", "image"}
+        or type(reference["schema_version"]) is not int
+        or reference["schema_version"] != 1
+        or reference["acquisition"] != "official-upstream"
+        or canonical_json(reference) != raw
+    ):
+        reject("runner image reference")
+    image = reference["image"]
+    if (
+        not isinstance(image, dict)
+        or set(image) != OCI_SUBJECT_KEYS
+        or image["path"] != "images/runner.oci.tar"
+        or image["type"] != "oci-image"
+        or type(image["size"]) is not int
+        or image["size"] < 1
+        or not isinstance(image["sha256"], str)
+        or HEX64.fullmatch(image["sha256"]) is None
+    ):
+        reject("runner image reference")
+    validate_graph_claim(image["oci_graph"])
+    return image
+
+
+def validate_runner_inventory(raw, image):
+    value = parse_json(raw)
+    if not isinstance(value, dict):
+        reject("runner inventory")
+    packages, relationships = value.get("packages"), value.get("relationships")
+    document_id = value.get("SPDXID")
+    if (not isinstance(document_id, str) or not isinstance(packages, list)
+            or not isinstance(relationships, list)
+            or any(not isinstance(item, dict) for item in packages + relationships)):
+        reject("runner inventory")
+    describes = value.get("documentDescribes", [])
+    if not isinstance(describes, list):
+        reject("runner inventory")
+    roots = describes + [
+        row.get("relatedSpdxElement") for row in relationships
+        if row.get("spdxElementId") == document_id and row.get("relationshipType") == "DESCRIBES"
+    ]
+    if any(not isinstance(root, str) for root in roots) or len(set(roots)) != 1:
+        reject("runner inventory root")
+    root_id = roots[0]
+    matches = [row for row in packages if row.get("SPDXID") == root_id]
+    digest = image["oci_graph"]["manifest_digest"]
+    if len(matches) != 1:
+        reject("runner inventory root")
+    root = matches[0]
+    checksums = root.get("checksums")
+    if (root.get("primaryPackagePurpose") != "CONTAINER"
+            or root.get("versionInfo") != digest or not isinstance(checksums, list)
+            or any(not isinstance(item, dict) for item in checksums)
+            or [item.get("checksumValue") for item in checksums if item.get("algorithm") == "SHA256"]
+            != [digest.removeprefix("sha256:")]):
+        reject("runner inventory image identity")
+
+
 def validate_tree(argument):
     root = pathlib.Path(argument)
     try:
@@ -503,24 +584,11 @@ def validate_tree(argument):
         if subject_type == "binary" and not relative.startswith("bin/"):
             reject("binary path")
         if subject_type == "oci-image":
-            if not relative.startswith("images/") or not relative.endswith(".oci.tar"):
+            if (not relative.startswith("images/") or not relative.endswith(".oci.tar")
+                    or relative == "images/runner.oci.tar"):
                 reject("image path")
             graph = subject["oci_graph"]
-            if (
-                not isinstance(graph, dict)
-                or set(graph) != OCI_GRAPH_KEYS
-                or any(
-                    not isinstance(graph[key], str)
-                    or DIGEST.fullmatch(graph[key]) is None
-                    for key in ("index_digest", "manifest_digest", "config_digest")
-                )
-                or not isinstance(graph["layer_digests"], list)
-                or any(
-                    not isinstance(item, str) or DIGEST.fullmatch(item) is None
-                    for item in graph["layer_digests"]
-                )
-            ):
-                reject("OCI graph claim")
+            validate_graph_claim(graph)
             if validate_oci(path) != graph:
                 reject("OCI graph mismatch")
         if subject_type in ("sbom", "source-sbom"):
@@ -540,6 +608,10 @@ def validate_tree(argument):
                 reject("notices encoding")
             if "\x00" in text or not text.endswith("\n"):
                 reject("notices encoding")
+        if subject_type == "runner-image-reference":
+            if relative != "runner-image.json":
+                reject("runner image reference path")
+            validate_runner_image_reference(read_small(path))
         if subject_type == "runner-manifest":
             if relative != "runner-release.json":
                 reject("runner manifest path")
@@ -563,6 +635,13 @@ def validate_tree(argument):
         paths.append(relative)
         parsed_subjects[relative] = subject
 
+    if (parsed_subjects.get("runner-image.json", {}).get("type") != "runner-image-reference"
+            or parsed_subjects.get("sbom/runner.spdx.json", {}).get("type") != "sbom"):
+        reject("missing runner image reference or inventory")
+    validate_runner_inventory(
+        read_small(root / "sbom/runner.spdx.json"),
+        validate_runner_image_reference(read_small(root / "runner-image.json")),
+    )
     if paths != sorted(paths, key=lambda item: item.encode("utf-8")):
         reject("subject ordering")
     if kind == "candidate" and (source_archive_count or source_sbom_count):

@@ -244,6 +244,48 @@ gates pass. Repository settings such as branch protection and required
 status checks are applied only after every stable check has passed once on
 a reviewed pull request head -- a merge is not itself a deployment.
 
+The official GitHub runner is acquired directly at its admitted version, size,
+and SHA-256; its vendor binaries are not redistributed by this project.
+Candidate and product rehearsals independently build, inspect, scan, and
+inventory the full image. Published artifacts include the attested
+`runner-image.json` reference (archive SHA-256, exact size and OCI graph) and
+`sbom/runner.spdx.json`, not `images/runner.oci.tar`. Unresolved vendor-license
+entries remain visible in that inventory; the strict redistribution license
+gate still applies to every distributed artifact.
+
+To materialize a qualified runner locally on a supported Linux/amd64 build host,
+download the release's `runtime-release.json` and `runner-release.json` from its
+verified immutable release. Use a clean regular checkout at the exact release
+source commit. Before executing that checkout, authenticate the downloaded
+manifest using the installed GitHub CLI:
+
+```sh
+gh attestation verify "$attested_runtime_manifest" \
+  --repo sumitake/GitHub-ActionRunner \
+  --signer-workflow sumitake/GitHub-ActionRunner/.github/workflows/runner-release-candidate.yml \
+  --source-digest "$release_source_commit" --deny-self-hosted-runners
+```
+
+The existing rehearsal command supports an additional `--qualified-manifest`
+option; it verifies the same attestation, reuses official upstream acquisition
+and all native gates, and requires the freshly reconstructed manifest
+(including the candidate image reference) to match byte-for-byte:
+
+```sh
+scripts/release/rehearse-runtime.sh \
+  --release-kind candidate --version "$artifact_version" \
+  --runner-manifest "$runner_manifest" --output "$new_local_directory" \
+  --allow-current --qualified-manifest "$attested_runtime_manifest"
+```
+
+Use `--allow-current` only for a candidate at the admitted baseline version;
+for product mode omit it and verify against the `release.yml` signer workflow.
+The local-only output contains `runner.oci.tar`
+and a separate `publication/` evidence tree; the top-level directory is not
+a publication tree. Load or install only the verified local archive as part
+of the existing operator-controlled deployment procedure. This command does
+not deploy or start a runner.
+
 ## Docs and license
 
 - [Architecture overview](docs/architecture/overview.md)

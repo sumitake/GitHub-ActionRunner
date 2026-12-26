@@ -67,6 +67,80 @@ class RuntimeSBOMMetadata(unittest.TestCase):
         with self.assertRaisesRegex(self.n["RehearsalError"], "package license"):
             self.notices(self.value)
 
+    def test_runner_reference_preserves_unknown_vendor_license_but_not_vendor_bytes(self):
+        stage = self.root
+        (stage / "images").mkdir()
+        (stage / "sbom").mkdir()
+        actual = stage / "images/runner.oci.tar"
+        actual.write_bytes(b"test upstream archive")
+        inventory = stage / "sbom/runner.spdx.json"
+        self.root_package["primaryPackagePurpose"] = "CONTAINER"
+        self.dependency["licenseDeclared"] = "NOASSERTION"
+        inventory.write_text(json.dumps(self.value))
+        before = inventory.read_bytes()
+        image = {
+            "path": "images/runner.oci.tar",
+            "type": "oci-image",
+            "sha256": hashlib.sha256(actual.read_bytes()).hexdigest(),
+            "size": actual.stat().st_size,
+            "oci_graph": {"manifest_digest": "sha256:" + self.digest},
+        }
+        subjects = [image]
+        rows, digests = self.n["reference_upstream_runner"](
+            stage, subjects, [("images/runner.oci.tar", inventory)],
+            {"images/runner.oci.tar": self.digest},
+        )
+        self.assertEqual((rows, digests), ([], {}))
+        self.assertEqual(inventory.read_bytes(), before)
+        self.assertEqual(subjects[0]["type"], "runner-image-reference")
+        self.assertEqual(json.loads((stage / "runner-image.json").read_bytes())["image"], image)
+        self.assertNotIn("images/runner.oci.tar", [row["path"] for row in subjects])
+        detached = stage / "local-only.oci.tar"
+        self.n["oci_graph"] = lambda path: {"manifest_digest": "sha256:" + self.digest}
+        original = actual.read_bytes()
+        actual.write_bytes(b"changed")
+        with self.assertRaisesRegex(self.n["RehearsalError"], "runner image reference mismatch"):
+            self.n["withhold_upstream_runner"](stage, detached)
+        self.assertFalse(detached.exists())
+        actual.write_bytes(original)
+        self.n["withhold_upstream_runner"](stage, detached)
+        self.assertFalse(actual.exists())
+        self.assertEqual(detached.read_bytes(), original)
+        # A mismatched inventory cannot qualify even a non-distributed image.
+        with self.assertRaises(self.n["RehearsalError"]):
+            self.n["reference_upstream_runner"](
+                stage, [image], [("images/runner.oci.tar", inventory)],
+                {"images/runner.oci.tar": "b" * 64},
+            )
+
+    def test_local_acquisition_requires_exact_hosted_source_attestation(self):
+        manifest = self.root / "runtime-release.json"
+        runner = {"version": "fixture"}
+        commit, tree = "b" * 40, "c" * 40
+        value = {
+            "release_kind": "candidate", "version": "fixture",
+            "source": {"commit": commit, "tree": tree}, "runner_release": runner,
+        }
+        manifest.write_text(json.dumps(value))
+        calls = []
+        self.n["run"] = lambda command, **kwargs: calls.append(command)
+        verify = self.n["verify_qualified_manifest"]
+        digest = verify(manifest, "candidate", "fixture", runner, commit, tree, self.root, {}, self.root / "log")
+        self.assertEqual(digest, hashlib.sha256(manifest.read_bytes()).hexdigest())
+        self.assertEqual(calls, [[
+            "gh", "attestation", "verify", str(manifest),
+            "--repo", "sumitake/GitHub-ActionRunner",
+            "--signer-workflow", "sumitake/GitHub-ActionRunner/.github/workflows/runner-release-candidate.yml",
+            "--source-digest", commit, "--deny-self-hosted-runners",
+        ]])
+        calls.clear()
+        with self.assertRaisesRegex(self.n["RehearsalError"], "qualified identity"):
+            verify(manifest, "candidate", "fixture", runner, "d" * 40, tree, self.root, {}, self.root / "log")
+        self.assertEqual(calls, [])
+        self.n["run"] = lambda command, **kwargs: manifest.write_text("changed")
+        with self.assertRaisesRegex(self.n["RehearsalError"], "qualified identity"):
+            verify(manifest, "candidate", "fixture", runner, commit, tree, self.root, {}, self.root / "log")
+
     def test_subject_needs_exact_checksum_and_graph_binding(self):
         for change in ["checksum", "relationship", "ambiguous", "purpose", "duplicate-id", "document-id", "related-type"]:
             with self.subTest(change=change):

@@ -71,11 +71,15 @@ write_tree() {
       }' >"$TREE/runtime-release.json"
   fi
   chmod 444 "$TREE/runtime-release.json"
+  printf '{"acquisition":"official-upstream","schema_version":1}\n' >"$TREE/runner-image.json"
+  chmod 444 "$TREE/runner-image.json"
   jq -cS -n \
     --arg binary_sha "$(file_sha256 "$TREE/bin/portable-ghar")" \
     --argjson binary_size "$(wc -c <"$TREE/bin/portable-ghar")" \
     --arg runtime_sha "$(file_sha256 "$TREE/runtime-release.json")" \
     --argjson runtime_size "$(wc -c <"$TREE/runtime-release.json")" \
+    --arg reference_sha "$(file_sha256 "$TREE/runner-image.json")" \
+    --argjson reference_size "$(wc -c <"$TREE/runner-image.json")" \
     '{
       schema_version: 1,
       subjects: [
@@ -83,6 +87,11 @@ write_tree() {
           path: "bin/portable-ghar",
           sha256: $binary_sha,
           size: $binary_size
+        },
+        {
+          path: "runner-image.json",
+          sha256: $reference_sha,
+          size: $reference_size
         },
         {
           path: "runtime-release.json",
@@ -499,7 +508,7 @@ run_candidate() {
   export FAKE_REF_MODE=${FAKE_REF_MODE:-candidate-absent}
   export FAKE_TAG="runner-candidate-v2.336.0-$EVIDENCE-$TARGET_COMMIT"
   export FAKE_TITLE="portable-ghar runner candidate v2.336.0"
-  export FAKE_BODY="Qualified immutable runner candidate v2.336.0 bound to observation $EVIDENCE."
+  export FAKE_BODY="Qualified immutable runner candidate v2.336.0 bound to observation $EVIDENCE. Runner image acquired directly from the official upstream release for local reproduction against the attested runner-image.json reference."
   write_tree candidate
   run env PATH="$BIN:$PATH" "$SCRIPT" \
     --release-kind candidate \
@@ -513,6 +522,22 @@ mutation_count() {
   jq -s '[.[] | select(.method != "GET")] | length' "$FAKE_LOG"
 }
 
+@test "publisher refuses upstream runner bytes before network access" {
+  mkdir -p "$TREE/images"
+  printf 'upstream fixture\n' >"$TREE/images/runner.oci.tar"
+  chmod 444 "$TREE/images/runner.oci.tar"
+  chmod 644 "$TREE/provenance-subjects.json"
+  jq -cS --arg sha "$(file_sha256 "$TREE/images/runner.oci.tar")" \
+    --argjson size "$(wc -c <"$TREE/images/runner.oci.tar")" \
+    '.subjects += [{path:"images/runner.oci.tar",sha256:$sha,size:$size}]' \
+    "$TREE/provenance-subjects.json" >"$TREE/provenance.tmp"
+  mv "$TREE/provenance.tmp" "$TREE/provenance-subjects.json"
+  chmod 444 "$TREE/provenance-subjects.json"
+  run_product
+  [ "$status" -ne 0 ]
+  [ ! -s "$FAKE_LOG" ]
+}
+
 @test "publisher exists and is executable" {
   [ -x "$SCRIPT" ]
 }
@@ -522,7 +547,7 @@ mutation_count() {
   [ "$status" -eq 0 ]
   [ "$output" = "" ]
   [ "$(cat "$STATE/release")" = "published" ]
-  [ "$(jq 'length' "$STATE/assets.json")" -eq 3 ]
+  [ "$(jq 'length' "$STATE/assets.json")" -eq 4 ]
   [ "$(jq -s '[.[] | select(.method == "POST" and (.url | endswith("/releases")))] | length' "$FAKE_LOG")" -eq 1 ]
   [ "$(jq -s '[.[] | select(.method == "PATCH")] | length' "$FAKE_LOG")" -eq 1 ]
   [ "$(jq -s '[.[] | select(.url | endswith("/immutable-releases")) | .authorization] | unique == ["Bearer placeholder"]' "$FAKE_LOG")" = true ]
@@ -615,7 +640,7 @@ PY
   run_product
   [ "$status" -eq 0 ]
   [ "$(jq -s '[.[] | select(.method == "POST" and (.url | endswith("/releases")))] | length' "$FAKE_LOG")" -eq 0 ]
-  [ "$(jq 'length' "$STATE/assets.json")" -eq 3 ]
+  [ "$(jq 'length' "$STATE/assets.json")" -eq 4 ]
 }
 
 @test "create conflict followed by zero match is terminal with no second create" {
