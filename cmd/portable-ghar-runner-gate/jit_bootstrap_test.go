@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -94,5 +95,21 @@ func TestDecodeListenerBootstrapRejectsMalformedOrOpenInputs(t *testing.T) {
 		if config, err := decodeListenerBootstrap(encoded); err == nil || config != nil {
 			t.Fatal("malformed bootstrap input was accepted")
 		}
+	}
+}
+
+func TestDecodeListenerBootstrapPreservesUpstreamUTF8BOM(t *testing.T) {
+	withBOM := append([]byte{0xef, 0xbb, 0xbf}, []byte(bootstrapFixtures[".runner"])...)
+	document := map[string]string{
+		".runner":      base64.StdEncoding.EncodeToString(withBOM),
+		".credentials": base64.StdEncoding.EncodeToString([]byte(bootstrapFixtures[".credentials"])),
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := decodeListenerBootstrap([]byte(base64.StdEncoding.EncodeToString(raw)))
+	if err != nil || !bytes.Equal(config[".runner"], withBOM) {
+		t.Fatal("upstream UTF-8 preamble not preserved")
 	}
 }

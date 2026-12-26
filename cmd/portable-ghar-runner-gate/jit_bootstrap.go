@@ -131,8 +131,10 @@ func decodeListenerBootstrap(jit []byte) (map[string][]byte, error) {
 			zero(content)
 			continue
 		}
-		trimmed := bytes.TrimSpace(content)
-		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(content) {
+		// File.ReadAllText accepts a UTF-8 BOM. Validate the JSON without
+		// the preamble, but preserve and stage the original exact bytes.
+		trimmed := bytes.TrimSpace(bytes.TrimPrefix(content, []byte{0xef, 0xbb, 0xbf}))
+		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
 			zero(content)
 			return nil, failed
 		}
