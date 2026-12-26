@@ -1,5 +1,6 @@
 """Synthetic metadata substitutions must not acquire a snapshot's authority."""
 import hashlib
+import json
 import re
 import subprocess
 import tempfile
@@ -27,6 +28,22 @@ class OfflineSnapshotPins(unittest.TestCase):
 
     def invoke(self, script, root, snapshot='20261224T000000Z'):
         return subprocess.run(['/bin/sh', str(script), str(root), snapshot], capture_output=True).returncode
+
+    def test_offline_snapshot_matches_runtime_manifest_and_dockerfile(self):
+        runtime = json.loads((ROOT / "release/manifest.json").read_text())["runtime"]
+        snapshot = runtime["debian_snapshot"]
+        source = SCRIPT.read_text()
+        self.assertIn(f'[ "$2" = {snapshot} ]', source)
+        self.assertIn(f"snapshot={snapshot};", (ROOT / "images/runner/Dockerfile").read_text())
+        pins = re.findall(r'^verify ([0-9a-f]{64}) (\S+)$', source, re.M)
+        self.assertEqual(
+            {path for _, path in pins},
+            {
+                f"archive/debian/{snapshot}/dists/bookworm/InRelease",
+                f"archive/debian/{snapshot}/dists/bookworm-updates/InRelease",
+                f"archive/debian-security/{snapshot}/dists/bookworm-security/InRelease",
+            },
+        )
 
     def test_hashes_bind_content_instead_of_asserted_directory_name(self):
         with tempfile.TemporaryDirectory() as directory:

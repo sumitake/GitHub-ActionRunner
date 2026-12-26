@@ -2,18 +2,20 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Observe the one current official actions/runner Linux x64 release and emit a
-# canonical candidate manifest only when it is strictly newer than the
-# checked-in baseline. Exit 3 means "no newer candidate"; every ambiguity is a
-# hard failure and no output is written.
+# canonical candidate manifest when strictly newer than the checked-in baseline.
+# A trusted manual dispatch may explicitly qualify the exact current identity.
+# Exit 3 means "no newer candidate"; ambiguity always fails without output.
 
 set -euo pipefail
 
 usage() {
   printf '%s\n' \
-    'usage: observe-runner-release.sh --current-manifest PATH --output PATH' >&2
+    'usage: observe-runner-release.sh --current-manifest PATH --output PATH [--allow-current]' >&2
 }
 
-if [ "$#" -ne 4 ] || [ "$1" != "--current-manifest" ] || [ "$3" != "--output" ]; then
+if { [ "$#" -ne 4 ] && [ "$#" -ne 5 ]; } ||
+  [ "$1" != "--current-manifest" ] || [ "$3" != "--output" ] ||
+  { [ "$#" -eq 5 ] && [ "$5" != "--allow-current" ]; }; then
   usage
   exit 2
 fi
@@ -21,7 +23,7 @@ fi
 current_manifest=$2
 output=$4
 
-python3 - "$current_manifest" "$output" <<'PY'
+python3 - "$current_manifest" "$output" "${5-}" <<'PY'
 import datetime
 import hashlib
 import json
@@ -290,8 +292,9 @@ def validate_output(path):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4 or sys.argv[3] not in ("", "--allow-current"):
         return 2
+    allow_current = sys.argv[3] == "--allow-current"
     current_path = pathlib.Path(sys.argv[1])
     output_path = pathlib.Path(sys.argv[2])
     current = validate_current(current_path)
@@ -416,9 +419,10 @@ def main():
         if candidate_version < current_version:
             fail("runner downgrade")
         if candidate_version == current_version:
-            if candidate == current:
+            if candidate != current:
+                fail("equal-version identity drift")
+            if not allow_current:
                 return 3
-            fail("equal-version identity drift")
 
         encoded = (
             json.dumps(candidate, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
