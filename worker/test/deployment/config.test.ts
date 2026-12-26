@@ -157,33 +157,33 @@ test("renderer emits the exact address-only Wrangler configuration", () => {
   expect(rendered).not.toContain("HOSTED_TRANSITION_SAFETY_MARGIN_MS");
 });
 
-test("renderer rejects unsafe private inputs without partial output", () => {
-  const cases: Array<[string, unknown, unknown?]> = [
-    ["unknown descriptor field", { ...validDescriptor(), extra: true }],
-    ["inline secret", { ...validDescriptor(), HMAC_KEY: "0b".repeat(32) }],
-    [
-      "unknown secret field",
-      validDescriptor(),
-      { ...validSecrets(), LEASE_HMAC_KEY: "0d".repeat(32) },
-    ],
-    [
-      "equal keys",
-      validDescriptor(),
-      { HMAC_KEY: "0b".repeat(32), CRON_HMAC_KEY: "0b".repeat(32) },
-    ],
-    [
-      "short key",
-      validDescriptor(),
-      { HMAC_KEY: "0b".repeat(31), CRON_HMAC_KEY: "0c".repeat(32) },
-    ],
-    [
-      "nonhex key",
-      validDescriptor(),
-      { HMAC_KEY: "zz".repeat(32), CRON_HMAC_KEY: "0c".repeat(32) },
-    ],
-  ];
+const invalidPrivateInputs: Array<[string, unknown, unknown?]> = [
+  ["unknown descriptor field", { ...validDescriptor(), extra: true }],
+  ["inline secret", { ...validDescriptor(), HMAC_KEY: "0b".repeat(32) }],
+  [
+    "unknown secret field",
+    validDescriptor(),
+    { ...validSecrets(), LEASE_HMAC_KEY: "0d".repeat(32) },
+  ],
+  [
+    "equal keys",
+    validDescriptor(),
+    { HMAC_KEY: "0b".repeat(32), CRON_HMAC_KEY: "0b".repeat(32) },
+  ],
+  [
+    "short key",
+    validDescriptor(),
+    { HMAC_KEY: "0b".repeat(31), CRON_HMAC_KEY: "0c".repeat(32) },
+  ],
+  [
+    "nonhex key",
+    validDescriptor(),
+    { HMAC_KEY: "zz".repeat(32), CRON_HMAC_KEY: "0c".repeat(32) },
+  ],
+];
 
-  for (const [name, descriptorValue, secretsValue] of cases) {
+for (const [name, descriptorValue, secretsValue] of invalidPrivateInputs) {
+  test(`renderer rejects unsafe private inputs without partial output: ${name}`, () => {
     const root = mkdtempSync(join(tmpdir(), "pghar-worker-config-invalid-"));
     temporaryRoots.push(root);
     const { output, result } = runRenderer(root, descriptorValue, secretsValue);
@@ -193,42 +193,42 @@ test("renderer rejects unsafe private inputs without partial output", () => {
     expect(() => statSync(output), name).toThrow();
     expect(result.stderr, name).not.toContain("0b".repeat(31));
     expect(result.stderr, name).not.toContain("0c".repeat(32));
-  }
-});
+  });
+}
 
-test("renderer rejects invalid inventory and budget terms", () => {
-  const cases: Array<[string, Record<string, unknown>]> = [
-    ["account", { ...validDescriptor(), accountId: "ABC" }],
-    [
-      "unsorted fleet",
-      { ...validDescriptor(), fleetIds: ["beta", "alpha", "gamma"] },
-    ],
-    [
-      "duplicate fleet",
-      { ...validDescriptor(), fleetIds: ["alpha", "alpha", "gamma"] },
-    ],
-    ["fleet count", { ...validDescriptor(), maxFleets: 2 }],
-    [
-      "inventory digest",
-      { ...validDescriptor(), inventoryDigest: "a".repeat(64) },
-    ],
-    ["inventory revision", { ...validDescriptor(), inventoryRevision: "01" }],
-    ["zero term", { ...validDescriptor(), timestampWindowMs: 0 }],
-    ["fractional term", { ...validDescriptor(), nonceTtlMs: 1.5 }],
-    ["budget", { ...validDescriptor(), cronTickBudgetMs: 34_999 }],
-    ["verification window", { ...validDescriptor(), cronTickBudgetMs: 50_000 }],
-    ["platform maximum", { ...validDescriptor(), cronTickBudgetMs: 900_001 }],
-  ];
+const invalidInventoryTerms: Array<[string, Record<string, unknown>]> = [
+  ["account", { ...validDescriptor(), accountId: "ABC" }],
+  [
+    "unsorted fleet",
+    { ...validDescriptor(), fleetIds: ["beta", "alpha", "gamma"] },
+  ],
+  [
+    "duplicate fleet",
+    { ...validDescriptor(), fleetIds: ["alpha", "alpha", "gamma"] },
+  ],
+  ["fleet count", { ...validDescriptor(), maxFleets: 2 }],
+  [
+    "inventory digest",
+    { ...validDescriptor(), inventoryDigest: "a".repeat(64) },
+  ],
+  ["inventory revision", { ...validDescriptor(), inventoryRevision: "01" }],
+  ["zero term", { ...validDescriptor(), timestampWindowMs: 0 }],
+  ["fractional term", { ...validDescriptor(), nonceTtlMs: 1.5 }],
+  ["budget", { ...validDescriptor(), cronTickBudgetMs: 34_999 }],
+  ["verification window", { ...validDescriptor(), cronTickBudgetMs: 50_000 }],
+  ["platform maximum", { ...validDescriptor(), cronTickBudgetMs: 900_001 }],
+];
 
-  for (const [name, descriptorValue] of cases) {
+for (const [name, descriptorValue] of invalidInventoryTerms) {
+  test(`renderer rejects invalid inventory and budget terms: ${name}`, () => {
     const root = mkdtempSync(join(tmpdir(), "pghar-worker-config-terms-"));
     temporaryRoots.push(root);
     const { output, result } = runRenderer(root, descriptorValue);
     expect(result.status, name).toBe(1);
     expect(result.stderr, name).toBe("render-worker-deployment: rejected\n");
     expect(() => statSync(output), name).toThrow();
-  }
-});
+  });
+}
 
 test("renderer requires private regular files and an exact public base", () => {
   const descriptorRoot = mkdtempSync(
