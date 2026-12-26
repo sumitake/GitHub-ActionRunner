@@ -6,6 +6,10 @@ set -eu
 expected_version=$1
 test "$(id -u)" = 65532 || exit 21
 test "$(id -g)" = 65532 || exit 21
+# Some .NET runtime facilities resolve the home via the passwd database,
+# not merely HOME. The fixed numeric identity must have its locked entry.
+test "$(getent passwd 65532)" = 'portable-ghar:!:65532:65532::/runner:/usr/sbin/nologin' || exit 21
+test "$(getent group 65532)" = 'portable-ghar:x:65532:' || exit 21
 test "$(find /opt/actions-runner -type f -name Runner.Listener | wc -l)" = 1 || exit 22
 test ! -e /opt/actions-runner/_work || exit 22
 test ! -e /opt/actions-runner/_update || exit 22
