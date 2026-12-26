@@ -93,8 +93,9 @@ build therefore requires the separately approved admin execution path, or the
 approved run-plus-exec-plus-commit recovery path from an already retained
 rollback image. That exception applies only to the build step. It does not
 authorize controller execution as admin or weaken the image checks. The
-normal path is to build and verify on the authorized build host, then supply
-the exact local image to the target within the approved execution packet.
+normal path is a prebuilt local image from the authorized build host: verify
+it there and supply the exact image to the target within the approved
+execution packet.
 
 Qualification must positively prove:
 
