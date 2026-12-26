@@ -21,12 +21,12 @@ func withOperationDeadline(ctx context.Context, timeout time.Duration) (context.
 	return context.WithTimeout(ctx, timeout)
 }
 
-// v040Session is Session's only production implementation: a pinned
+// v050Session is Session's only production implementation: a pinned
 // wrapper around one *scaleset.Client (for JIT/runner operations) and one
 // *scaleset.MessageSessionClient (for poll/ack/acquire), as produced by
 // (*client).Open. No exported method returns or accepts an upstream
 // scaleset type.
-type v040Session struct {
+type v050Session struct {
 	upstreamClient  *scaleset.Client
 	upstreamSession *scaleset.MessageSessionClient
 	scaleSetID      int
@@ -36,11 +36,11 @@ type v040Session struct {
 }
 
 // Compatibility implements Session.
-func (s *v040Session) Compatibility() ScaleSetCompatibilityReport {
+func (s *v050Session) Compatibility() ScaleSetCompatibilityReport {
 	return s.compatibility
 }
 
-func (s *v040Session) beginOperation(ctx context.Context) (context.Context, func(), error) {
+func (s *v050Session) beginOperation(ctx context.Context) (context.Context, func(), error) {
 	cctx, cancel := withOperationDeadline(ctx, s.opTimeout)
 	release, err := s.gate.enter(cctx)
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *v040Session) beginOperation(ctx context.Context) (context.Context, func
 
 // Poll implements Session. It never acks (deletes) the message it
 // returns -- see Ack.
-func (s *v040Session) Poll(ctx context.Context, lastMessageID, maxCapacity int) (Batch, error) {
+func (s *v050Session) Poll(ctx context.Context, lastMessageID, maxCapacity int) (Batch, error) {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return Batch{}, fmt.Errorf("githubscale: poll: wait for serialization: %w", err)
@@ -72,7 +72,7 @@ func (s *v040Session) Poll(ctx context.Context, lastMessageID, maxCapacity int) 
 // Ack implements Session: a separate, explicit call from Poll. The
 // adapter itself never calls this internally from Poll -- see
 // TestAckDisciplineNeverCalledInternallyByPoll.
-func (s *v040Session) Ack(ctx context.Context, messageID int) error {
+func (s *v050Session) Ack(ctx context.Context, messageID int) error {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return fmt.Errorf("githubscale: ack: wait for serialization: %w", err)
@@ -86,7 +86,7 @@ func (s *v040Session) Ack(ctx context.Context, messageID int) error {
 }
 
 // Acquire implements Session.
-func (s *v040Session) Acquire(ctx context.Context, requestIDs []int64) ([]int64, error) {
+func (s *v050Session) Acquire(ctx context.Context, requestIDs []int64) ([]int64, error) {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("githubscale: acquire: wait for serialization: %w", err)
@@ -106,7 +106,7 @@ func (s *v040Session) Acquire(ctx context.Context, requestIDs []int64) ([]int64,
 // the upstream string is cleared from the response struct in the same
 // step so no further Go-visible reference to the plaintext remains outside
 // the Secret.
-func (s *v040Session) GenerateJIT(ctx context.Context, req JITRequest) (JITConfig, error) {
+func (s *v050Session) GenerateJIT(ctx context.Context, req JITRequest) (JITConfig, error) {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return JITConfig{}, fmt.Errorf("githubscale: generate jit: wait for serialization: %w", err)
@@ -177,7 +177,7 @@ func sanitizeUpstreamError(ctx context.Context, operation string, err error) err
 }
 
 // GetRunnerByName implements Session.
-func (s *v040Session) GetRunnerByName(ctx context.Context, name string) (RunnerRef, bool, error) {
+func (s *v050Session) GetRunnerByName(ctx context.Context, name string) (RunnerRef, bool, error) {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return RunnerRef{}, false, fmt.Errorf("githubscale: get runner by name: wait for serialization: %w", err)
@@ -201,7 +201,7 @@ func (s *v040Session) GetRunnerByName(ctx context.Context, name string) (RunnerR
 }
 
 // GetRunner implements Session.
-func (s *v040Session) GetRunner(ctx context.Context, id int64) (RunnerRef, bool, error) {
+func (s *v050Session) GetRunner(ctx context.Context, id int64) (RunnerRef, bool, error) {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return RunnerRef{}, false, fmt.Errorf("githubscale: get runner: wait for serialization: %w", err)
@@ -238,7 +238,7 @@ func verifyRunnerIdentity(ref *scaleset.RunnerReference, scaleSetID int, expecte
 }
 
 // RemoveRunner implements Session.
-func (s *v040Session) RemoveRunner(ctx context.Context, id int64) error {
+func (s *v050Session) RemoveRunner(ctx context.Context, id int64) error {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return fmt.Errorf("githubscale: remove runner: wait for serialization: %w", err)
@@ -271,7 +271,7 @@ func (s *v040Session) RemoveRunner(ctx context.Context, id int64) error {
 // Close implements Session: it releases the upstream message session. It
 // does not close or otherwise invalidate the Client that opened this
 // Session (s.upstreamClient is left alone).
-func (s *v040Session) Close(ctx context.Context) error {
+func (s *v050Session) Close(ctx context.Context) error {
 	cctx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return fmt.Errorf("githubscale: close: wait for serialization: %w", err)

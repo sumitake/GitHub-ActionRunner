@@ -84,8 +84,8 @@ REVIEWED_ACTION_PINS: dict[str, tuple[str, str]] = {
     "gitleaks/gitleaks-action": ("e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e", "v3.0.0"),
     "actions/attest": ("1e69f48acb82d1966a394da916b4c1698aa569d6", "v4.2.2"),
     "actions/create-github-app-token": (
-        "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
-        "v3.4.0",
+        "acaece7d8da19e4b5d04e168913c70a76932682e",
+        "v3.5.0",
     ),
     "anchore/sbom-action": ("e22c389904149dbc22b58101806040fa8d37a610", "v0.24.0"),
     "bats-core/bats-action": ("3566550e0f594451ac0f58fcbfdeca93aa29a45e", "4.1.0"),

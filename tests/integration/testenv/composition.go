@@ -148,14 +148,14 @@ func compositionOfferFrom(
 	}
 	at := now.UTC()
 	return state.OfferIdentity{
-			RepositoryAlias: plan.AssignmentKey.RepositoryAlias,
-			RunnerRequestID: plan.AssignmentKey.RunnerRequestID,
-			WorkflowJobID:   plan.AssignmentKey.RunnerRequestID,
-			QueueTime:       at,
-		}, state.OfferEvidence{
-			Kind:       state.EvidenceSelectiveReadback,
-			ObservedAt: at,
-		}, nil
+		RepositoryAlias: plan.AssignmentKey.RepositoryAlias,
+		RunnerRequestID: plan.AssignmentKey.RunnerRequestID,
+		WorkflowJobID:   plan.AssignmentKey.RunnerRequestID,
+		QueueTime:       at,
+	}, state.OfferEvidence{
+		Kind:       state.EvidenceSelectiveReadback,
+		ObservedAt: at,
+	}, nil
 }
 
 func compositionPlanFrom(

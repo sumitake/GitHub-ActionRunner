@@ -1,5 +1,6 @@
 """Exercise verified OCI transport without a Docker daemon or vendor program."""
 import copy
+import contextlib
 import hashlib
 import io
 import json
@@ -10,7 +11,7 @@ import tarfile
 import tempfile
 import unittest
 
-from tests.repository.test_runtime_sbom_metadata import rehearsal
+from tests.repository.test_runtime_sbom_metadata import ROOT, rehearsal
 
 
 def canonical(value):
@@ -48,6 +49,67 @@ class RuntimeOCITransport(unittest.TestCase):
                 info.size = len(data)
                 tf.addfile(info, io.BytesIO(data))
         return path, files
+
+    def test_image_diagnostic_is_closed(self):
+        self.n["set_stage"](self.n["RehearsalStage"].BUILD_IMAGES)
+        self.n["image_position"] = 1
+        self.n["image_phase"] = "oci-graph"
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.n["report_image_failure"](self.n["RehearsalError"]("OCI platform"))
+            self.n["report_image_failure"](self.n["RehearsalError"]("synthetic private output"))
+            self.n["image_phase"] = "synthetic private output"
+            self.n["report_image_failure"](self.n["RehearsalError"]("OCI platform"))
+        self.assertEqual(output.getvalue().splitlines(), [
+            "rehearse-runtime: image failure ordinal=1 phase=oci-graph reason=OCI platform",
+            "rehearse-runtime: image failure ordinal=1 phase=oci-graph reason=unavailable",
+        ])
+
+    @unittest.skipUnless(os.environ.get("PGHAR_NATIVE_OCI") == "1", "native Docker CI only")
+    def test_native_release_oci_export(self):
+        # Exercise the actual pinned exporter, rather than a handcrafted tar.
+        runtime = json.loads((ROOT / "release/manifest.json").read_text())["runtime"]
+        tools = runtime["tools"]
+        config = self.root / "docker-config"
+        plugin = config / "cli-plugins" / "docker-buildx"
+        plugin.parent.mkdir(parents=True)
+        home = self.root / "home"
+        home.mkdir()
+        log = self.root / "private.log"
+        env = {**os.environ, "DOCKER_CONFIG": str(config), "HOME": str(home),
+               "SOURCE_DATE_EPOCH": "1"}
+        run = self.n["run"]
+        builder = "pghar-oci-contract-" + str(os.getpid())
+        created = False
+        phase = "build-tools"
+        try:
+            self.n["curl_download"](tools["buildx"]["source_url"], plugin,
+                                    tools["buildx"]["sha256"], env, log)
+            plugin.chmod(0o500)
+            run(["docker", "buildx", "create", "--name", builder, "--driver",
+                 "docker-container", "--driver-opt", "image=" + tools["buildkit"]["image"]],
+                cwd=self.root, env=env, log=log, timeout=120)
+            created = True
+            phase = "oci-export"
+            context = self.root / "context"
+            context.mkdir()
+            (context / "Dockerfile").write_text("FROM scratch\nCOPY sample /sample\n")
+            (context / "sample").write_text("synthetic-release-oci-contract\n")
+            archive = self.root / "native.oci.tar"
+            run(["docker", "buildx", "build", "--builder", builder, "--platform",
+                 "linux/amd64", "--provenance=false", "--sbom=false", "--pull",
+                 "--no-cache", "--tag", "portable-ghar/oci-contract:fixture",
+                 "--output", f"type=oci,dest={archive},rewrite-timestamp=true", str(context)],
+                cwd=self.root, env=env, log=log, timeout=300)
+            phase = "oci-graph"
+            self.n["materialize_oci_layout"](archive, self.root / "native-layout")
+        except self.n["RehearsalError"] as error:
+            reason = error.args[0] if len(error.args) == 1 and error.args[0] in self.n["IMAGE_REASONS"] else "unavailable"
+            self.fail(f"native OCI contract failed phase={phase} reason={reason}")
+        finally:
+            if created:
+                run(["docker", "buildx", "rm", "-f", builder],
+                    cwd=self.root, env=env, log=log, timeout=180)
 
     def test_layout_preserves_every_verified_blob(self):
         path, expected = self.archive()

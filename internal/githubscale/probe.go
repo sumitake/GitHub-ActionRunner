@@ -18,7 +18,7 @@ import (
 //
 // A non-Compatible CompatibilityReport (or a non-nil error) must be
 // treated as a hard startup failure by every caller: this package's
-// translation logic is verified against the pinned v0.4.0 wire shapes
+// translation logic is verified against the pinned v0.5.0 wire shapes
 // only, and has no guarantee of correctness against any other version.
 func Probe(ctx context.Context) (CompatibilityReport, error) {
 	select {

@@ -69,6 +69,27 @@ class RehearsalStage(enum.Enum):
 
 
 current_stage = RehearsalStage.SOURCE
+image_position = None
+image_phase = None
+IMAGE_PHASES = frozenset({
+    "oci-export", "oci-graph", "runner-load", "runner-inspection", "inspection-cleanup",
+})
+IMAGE_REASONS = frozenset({
+    "subprocess failure", "unsafe path", "OCI archive", "OCI member", "OCI authority size",
+    "OCI layout", "OCI index", "OCI platform", "OCI manifest", "OCI manifest size",
+    "OCI config", "OCI layer", "OCI blob closure", "OCI descriptor size", "OCI blob",
+    "OCI layout directory", "OCI layout member", "OCI layout blob", "OCI layout closure",
+    "subject", "runner inspection",
+})
+
+
+def report_image_failure(error):
+    if (current_stage is RehearsalStage.BUILD_IMAGES
+            and type(image_position) is int and 1 <= image_position <= 64
+            and isinstance(image_phase, str) and image_phase in IMAGE_PHASES):
+        reason = error.args[0] if isinstance(error, RehearsalError) and len(error.args) == 1 else None
+        reason = reason if isinstance(reason, str) and reason in IMAGE_REASONS else "unavailable"
+        print(f"rehearse-runtime: image failure ordinal={image_position} phase={image_phase} reason={reason}", file=sys.stderr)
 
 
 def set_stage(stage):
@@ -1718,7 +1739,7 @@ def main():
                 "GOCACHE": os.fspath(caches / "go-build"),
                 "GOMODCACHE": os.fspath(caches / "go-mod"),
                 "GOPATH": os.fspath(caches / "gopath"),
-                "GOTOOLCHAIN": "go1.26.12",
+                "GOTOOLCHAIN": "go1.27.5",
                 "SOURCE_DATE_EPOCH": str(source_epoch),
                 "TRIVY_CACHE_DIR": os.fspath(caches / "trivy"),
                 "SYFT_CHECK_FOR_APP_UPDATE": "false",
@@ -1986,7 +2007,9 @@ def main():
         first_party = first_party_metadata(clone, version, source_commit)
 
         set_stage(RehearsalStage.BUILD_IMAGES)
-        for entry in runtime["images"]:
+        global image_position, image_phase
+        for image_position, entry in enumerate(runtime["images"], 1):
+            image_phase = "oci-export"
             archive = stage / "images" / f"{entry['name']}.oci.tar"
             reference = f"portable-ghar/{entry['name']}:{source_commit}"
             command = [
@@ -2013,6 +2036,7 @@ def main():
             command.append(entry["context"])
             run(command, cwd=clone, env=env, log=log, timeout=3600)
             os.chmod(archive, 0o444)
+            image_phase = "oci-graph"
             graph = oci_graph(archive)
             add_subject(
                 subjects,
@@ -2022,6 +2046,7 @@ def main():
                 graph,
             )
             if entry["name"] == "runner":
+                image_phase = "runner-load"
                 loaded_image = f"portable-ghar-runner-check:{source_commit}"
                 inspection_container = (
                     f"pghar-inspect-{os.getpid()}-{time.monotonic_ns()}"
@@ -2049,6 +2074,7 @@ def main():
                 ]
                 run(load_command, cwd=clone, env=env, log=log, timeout=3600)
                 expected_version = runner["version"][1:]
+                image_phase = "runner-inspection"
                 inspection = capture(
                     [
                         "docker",
@@ -2080,6 +2106,7 @@ def main():
                 )
                 if inspection:
                     reject("runner inspection")
+                image_phase = "inspection-cleanup"
                 run(
                     ["docker", "container", "rm", "-f", inspection_container],
                     cwd=clone,
@@ -2424,10 +2451,12 @@ def main():
 
 try:
     raise SystemExit(main())
-except RehearsalError:
+except RehearsalError as error:
+    report_image_failure(error)
     print(unavailable_message(current_stage), file=sys.stderr)
     raise SystemExit(1)
-except (OSError, subprocess.SubprocessError, UnicodeError, ValueError, OverflowError):
+except (OSError, subprocess.SubprocessError, UnicodeError, ValueError, OverflowError) as error:
+    report_image_failure(error)
     print(unavailable_message(current_stage), file=sys.stderr)
     raise SystemExit(1)
 except KeyboardInterrupt:

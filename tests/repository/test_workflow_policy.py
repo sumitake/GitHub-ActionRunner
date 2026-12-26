@@ -53,7 +53,7 @@ EXPECTED_RUNTIME_RELEASE_CONTEXTS = {
 }
 CREATE_APP_TOKEN_ACTION = (
     "actions/create-github-app-token@"
-    "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+    "acaece7d8da19e4b5d04e168913c70a76932682e"
 )
 # Scheduled vulnerability-watch jobs: not PR status checks and not release
 # jobs; they run on a weekly schedule (plus manual dispatch) and alert by
@@ -818,6 +818,32 @@ class RealCiWorkflowTest(unittest.TestCase):
                     "actions/create-github-app-token@",
                     str(job),
                 )
+
+    def test_runtime_builds_install_bats_from_same_source_as_ci(self) -> None:
+        ci = self._load_real_workflow("ci.yml")
+        expected = next(
+            step for step in ci["jobs"]["shell"]["steps"]
+            if step["name"] == "Install Bats"
+        )
+        self.assertEqual(
+            expected,
+            {
+                "name": "Install Bats",
+                "run": "sudo apt-get update && sudo apt-get install -y --no-install-recommends bats",
+            },
+        )
+        for workflow, jobs in (
+            ("release.yml", ("release-build-a", "release-build-b")),
+            ("runner-release-candidate.yml",
+             ("runner-candidate-build-a", "runner-candidate-build-b")),
+        ):
+            for job_id in jobs:
+                with self.subTest(workflow=workflow, job=job_id):
+                    steps = self._load_real_workflow(workflow)["jobs"][job_id]["steps"]
+                    installers = [
+                        step for step in steps if step["name"] == "Install Bats"
+                    ]
+                    self.assertEqual(installers, [expected])
 
     def test_runtime_release_jobs_bind_exact_source_commit_and_tree(self) -> None:
         for workflow_name, admission_id, build_ids, compare_id, publish_id in (
