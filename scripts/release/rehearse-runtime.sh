@@ -56,6 +56,11 @@ class RehearsalStage(enum.Enum):
     SOURCE = "source"
     RUNNER = "runner"
     BUILD = "build"
+    BUILD_TOOLS = "build-tools"
+    BUILD_CONTEXTS = "build-contexts"
+    BUILD_GATE = "build-gate"
+    BUILD_BINARIES = "build-binaries"
+    BUILD_IMAGES = "build-images"
     SECURITY = "security"
     SBOM = "sbom"
     AUTHORITY = "authority"
@@ -488,7 +493,43 @@ def run(command, *, cwd, env, log, timeout):
         reject("subprocess failure")
 
 
-def capture(command, *, cwd, env, log, timeout, maximum=MAX_JSON):
+# The controller gate already emits a closed, nonsecret stage name on failure.
+# Never surface its raw output, stderr, paths, argv or test data.
+RUNTIME_GATE_STAGES = frozenset({
+    "source-integrity-entry", "gofmt", "vet", "unit", "race",
+    "network-authority", "acquisition-authority", "routing-authority",
+    "boundary", "staticcheck", "module", "shellcheck", "shfmt", "bats",
+    "python-contract", "workflow-policy", "repository-metadata",
+    "public-sanitizer", "chaos-source", "source-integrity-exit",
+    "linux-docker-preflight", "image-reproducibility", "integration-authority",
+    "chaos", "docker-state-exit", "source-integrity-docker-exit", "cleanup",
+})
+
+
+def report_runtime_gate_failure(raw):
+    if len(raw) > MAX_JSON:
+        return
+    try:
+        gate = load_json_bytes(raw)
+    except RehearsalError:
+        return
+    if not isinstance(gate, dict):
+        return
+    stage = gate.get("failed_stage")
+    if (
+        type(gate.get("schema_version")) is int
+        and gate["schema_version"] == 1
+        and gate.get("gate") == "portable-ghar-controller-runtime"
+        and gate.get("mode") == "release"
+        and gate.get("status") == "fail"
+        and isinstance(stage, str)
+        and stage in RUNTIME_GATE_STAGES
+    ):
+        print(f"rehearse-runtime: runtime gate failed stage={stage}", file=sys.stderr)
+
+
+def capture(command, *, cwd, env, log, timeout, maximum=MAX_JSON,
+            report_gate_failure=False):
     try:
         completed = subprocess.run(
             command,
@@ -508,6 +549,8 @@ def capture(command, *, cwd, env, log, timeout, maximum=MAX_JSON):
     except OSError:
         reject("private log")
     if completed.returncode != 0 or len(completed.stdout) > maximum:
+        if report_gate_failure and len(completed.stdout) <= maximum:
+            report_runtime_gate_failure(completed.stdout)
         reject("subprocess failure")
     return completed.stdout
 
@@ -1747,6 +1790,7 @@ def main():
             timeout=1800,
         )
 
+        set_stage(RehearsalStage.BUILD_TOOLS)
         acquired = {}
         for name in ("buildx", "syft", "trivy"):
             tool = runtime["tools"][name]
@@ -1815,6 +1859,7 @@ def main():
             timeout=300,
         )
 
+        set_stage(RehearsalStage.BUILD_CONTEXTS)
         # Prepare every test/release image context, then run the complete gate.
         run(
             ["scripts/prepare-task6-images.sh"],
@@ -1852,6 +1897,7 @@ def main():
             log=log,
             timeout=1800,
         )
+        set_stage(RehearsalStage.BUILD_GATE)
         gate_env = env.copy()
         gate_env["PGHAR_INTEGRATION_DOCKER"] = "1"
         gate_env["PGHAR_CHAOS_DOCKER"] = "1"
@@ -1861,6 +1907,7 @@ def main():
             env=gate_env,
             log=log,
             timeout=7200,
+            report_gate_failure=True,
         )
         gate = load_json_bytes(gate_raw)
         if (
@@ -1874,6 +1921,7 @@ def main():
         ):
             reject("full runtime gate")
 
+        set_stage(RehearsalStage.BUILD_BINARIES)
         for relative in ("bin", "images", "sbom", "notices"):
             (stage / relative).mkdir(parents=True, mode=0o755)
         if release_kind == "product":
@@ -1937,6 +1985,7 @@ def main():
         stage_stamped_image_inputs(clone, stage, runtime, identity_stamp)
         first_party = first_party_metadata(clone, version, source_commit)
 
+        set_stage(RehearsalStage.BUILD_IMAGES)
         for entry in runtime["images"]:
             archive = stage / "images" / f"{entry['name']}.oci.tar"
             reference = f"portable-ghar/{entry['name']}:{source_commit}"
