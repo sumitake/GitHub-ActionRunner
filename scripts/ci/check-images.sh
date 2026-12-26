@@ -199,12 +199,47 @@ while [ "$i" -lt "$image_count" ]; do
     exit 1
   fi
 
-  docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
-
   if [ "$id_a" != "$id_b" ]; then
+    docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
     printf 'check-images: %s is not reproducible: %s != %s\n' "$name" "$id_a" "$id_b" >&2
     exit 1
   fi
+
+  if [ "$name" = runner ]; then
+    # Use the same final-image inspection as candidate/product qualification,
+    # against one of the identical images already built by this gate.
+    script_dir="${BASH_SOURCE[0]%/*}"
+    inspection_phase=
+    if ! expected_version="$(jq -er '.runtime.runner_release.version | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' "$script_dir/../../release/manifest.json")" ||
+      ! inspection_script="$(<"$script_dir/../release/inspect-runner-image.sh")" ||
+      [ -z "$inspection_script" ]; then
+      inspection_phase=inputs
+    elif inspection="$(docker run --rm --network none --user 65532:65532 \
+      --cap-drop ALL --read-only --security-opt no-new-privileges=true \
+      --tmpfs /runner:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700 \
+      --tmpfs /tmp:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700 \
+      --tmpfs /scratch:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700 \
+      --entrypoint /bin/sh "$tag_a" -ceu "$inspection_script" runner-inspect "$expected_version")"; then
+      if [ -n "$inspection" ]; then inspection_phase=output; fi
+    else
+      case "$?" in
+      21) inspection_phase=identity ;;
+      22) inspection_phase=layout ;;
+      23) inspection_phase=overlay-before ;;
+      24) inspection_phase=diagnostics ;;
+      25) inspection_phase=listener ;;
+      26) inspection_phase=overlay-after ;;
+      *) inspection_phase=container ;;
+      esac
+    fi
+    if [ -n "$inspection_phase" ]; then
+      docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
+      printf 'check-images: runner inspection failed phase=%s\n' "$inspection_phase" >&2
+      exit 1
+    fi
+  fi
+
+  docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
 
   printf 'check-images: %s builds reproducibly (%s)\n' "$name" "$id_a"
 

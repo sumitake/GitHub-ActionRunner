@@ -207,6 +207,10 @@ if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
     '{{.Created}}') printf '%s\n' "$EXPECTED_CREATED" ;;
     *) exit 1 ;;
   esac
+elif [ "$1" = run ]; then
+  [ "$2" = --rm ] && [ "$3" = --network ] && [ "$4" = none ] &&
+    [ "$5" = --user ] && [ "$6" = 65532:65532 ] || exit 1
+  [ "${INSPECTION_FAIL:-0}" = 0 ] || exit "$INSPECTION_FAIL"
 fi
 EOF
   chmod +x "$TMP_DIR/bin/docker"
@@ -236,4 +240,24 @@ PY
   [ "$(grep -c -- "--output type=docker,name=portable-ghar-check-images:runner-" "$TMP_DIR/docker.calls")" -eq 2 ]
   [ "$(grep -c -- "rewrite-timestamp=true" "$TMP_DIR/docker.calls")" -eq 2 ]
   [ "$(grep -c -- "image inspect --format {{.Created}}" "$TMP_DIR/docker.calls")" -eq 2 ]
+  [ "$(grep -c -- "run --rm --network none --user 65532:65532 --cap-drop ALL --read-only --security-opt no-new-privileges=true" "$TMP_DIR/docker.calls")" -eq 1 ]
+  for dir in /runner /tmp /scratch; do
+    grep -Fq -- "--tmpfs $dir:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700" "$TMP_DIR/docker.calls"
+  done
+  grep -Fq -- "--entrypoint /bin/sh portable-ghar-check-images:runner-a -ceu" "$TMP_DIR/docker.calls"
+  grep -Fq 'mkdir -m 0700 /runner/_diag' "$TMP_DIR/docker.calls"
+  grep -Fq 'Runner.Listener --version' "$TMP_DIR/docker.calls"
+  grep -Fq 'verify-image-overlay' "$TMP_DIR/docker.calls"
+
+  # A failed final-image inspection must refuse the gate and remove test tags.
+  : >"$TMP_DIR/docker.calls"
+  run env \
+    DOCKER_CALLS="$TMP_DIR/docker.calls" \
+    EXPECTED_CREATED="$expected_created" \
+    INSPECTION_FAIL=25 \
+    PATH="$TMP_DIR/bin" \
+    "$(command -v bash)" "$SCRIPT" "$TMP_DIR/manifest.json"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"runner inspection failed phase=listener"* ]]
+  grep -Fq 'image rm -f portable-ghar-check-images:runner-a portable-ghar-check-images:runner-b' "$TMP_DIR/docker.calls"
 }

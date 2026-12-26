@@ -2081,21 +2081,26 @@ def main():
                         "run",
                         "--name",
                         inspection_container,
+                        "--network",
+                        "none",
                         "--user",
-                        "0:0",
+                        "65532:65532",
+                        "--cap-drop",
+                        "ALL",
+                        "--read-only",
+                        "--security-opt",
+                        "no-new-privileges=true",
+                        "--tmpfs",
+                        "/runner:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700",
+                        "--tmpfs",
+                        "/tmp:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700",
+                        "--tmpfs",
+                        "/scratch:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700",
                         "--entrypoint",
                         "/bin/sh",
                         loaded_image,
                         "-ceu",
-                        (
-                            'test "$(/opt/actions-runner/bin/Runner.Listener --version)" = "$1"; '
-                            'test "$(find /opt/actions-runner -type f -name Runner.Listener | wc -l)" = 1; '
-                            "test ! -e /opt/actions-runner/_work; "
-                            "test ! -e /opt/actions-runner/_update; "
-                            "test -f /opt/portable-ghar/runner.READY; "
-                            "test -f /opt/portable-ghar/runner.tree-lock; "
-                            "test -f /opt/portable-ghar/runner.runtime-lock.json"
-                        ),
+                        (clone / "scripts/release/inspect-runner-image.sh").read_text(encoding="utf-8"),
                         "runner-inspect",
                         expected_version,
                     ],
