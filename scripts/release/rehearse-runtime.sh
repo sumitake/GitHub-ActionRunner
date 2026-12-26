@@ -10,14 +10,15 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' \
-    'usage: rehearse-runtime.sh --release-kind candidate|product --version VERSION --runner-manifest PATH --output PATH' >&2
+    'usage: rehearse-runtime.sh --release-kind candidate|product --version VERSION --runner-manifest PATH --output PATH [--allow-current]' >&2
 }
 
-if [ "$#" -ne 8 ] ||
+if { [ "$#" -ne 8 ] && [ "$#" -ne 9 ]; } ||
   [ "$1" != "--release-kind" ] ||
   [ "$3" != "--version" ] ||
   [ "$5" != "--runner-manifest" ] ||
-  [ "$7" != "--output" ]; then
+  [ "$7" != "--output" ] ||
+  { [ "$#" -eq 9 ] && { [ "$9" != "--allow-current" ] || [ "$2" != "candidate" ]; }; }; then
   usage
   exit 2
 fi
@@ -27,7 +28,7 @@ version=$4
 runner_manifest=$6
 output=$8
 
-python3 - "$release_kind" "$version" "$runner_manifest" "$output" "$(dirname "$0")/../.." <<'PY'
+python3 - "$release_kind" "$version" "$runner_manifest" "$output" "$(dirname "$0")/../.." "${9-}" <<'PY'
 import datetime
 import enum
 import hashlib
@@ -320,7 +321,7 @@ def validate_release_manifest(root):
     if (
         runtime["schema_version"] != 1
         or runtime["platform"] != "linux/amd64"
-        or runtime["debian_snapshot"] != "20261010T000000Z"
+        or runtime["debian_snapshot"] != "20261224T000000Z"
     ):
         reject("runtime manifest identity")
     validate_runner(runtime["runner_release"])
@@ -1487,11 +1488,23 @@ def write_authority_files(
     (stage / "provenance-subjects.json").write_bytes(canonical_json(provenance))
 
 
+def validate_runner_relation(release_kind, runner, baseline, allow_current):
+    if release_kind == "product":
+        if allow_current or runner != baseline:
+            reject("product runner identity")
+    elif not (
+        version_tuple(runner["version"]) > version_tuple(baseline["version"])
+        or (allow_current and runner == baseline)
+    ):
+        reject("candidate runner identity")
+
+
 def main():
     set_stage(RehearsalStage.SOURCE)
-    if len(sys.argv) != 6:
+    if len(sys.argv) != 7 or sys.argv[6] not in ("", "--allow-current"):
         return 2
-    release_kind, version, runner_manifest_arg, output_arg, repository_arg = sys.argv[1:]
+    release_kind, version, runner_manifest_arg, output_arg, repository_arg = sys.argv[1:6]
+    allow_current = sys.argv[6] == "--allow-current"
     if release_kind not in ("candidate", "product"):
         reject("release kind")
     if (
@@ -1515,13 +1528,7 @@ def main():
     release_root = load_json_bytes(release_manifest_raw)
     runtime = validate_release_manifest(release_root)
     baseline = runtime["runner_release"]
-    relation = (
-        version_tuple(runner["version"]) > version_tuple(baseline["version"])
-    )
-    if release_kind == "product" and runner != baseline:
-        reject("product runner identity")
-    if release_kind == "candidate" and (not relation or runner == baseline):
-        reject("candidate runner identity")
+    validate_runner_relation(release_kind, runner, baseline, allow_current)
 
     # All cheap, non-mutating validation precedes host/tool/network admission.
     if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
@@ -1668,7 +1675,7 @@ def main():
                 "GOCACHE": os.fspath(caches / "go-build"),
                 "GOMODCACHE": os.fspath(caches / "go-mod"),
                 "GOPATH": os.fspath(caches / "gopath"),
-                "GOTOOLCHAIN": "go1.26.11",
+                "GOTOOLCHAIN": "go1.26.12",
                 "SOURCE_DATE_EPOCH": str(source_epoch),
                 "TRIVY_CACHE_DIR": os.fspath(caches / "trivy"),
                 "SYFT_CHECK_FOR_APP_UPDATE": "false",

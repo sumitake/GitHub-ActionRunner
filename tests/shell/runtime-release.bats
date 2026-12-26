@@ -321,7 +321,7 @@ old = {
     "command_settings_sha256": "3" * 64,
 }
 new = {
-    "version_bare": "2.338.2",
+    "version_bare": "2.339.1",
     "linux_x64_sha256": "4" * 64,
     "source_commit": "5" * 40,
     "command_settings_sha256": "6" * 64,
@@ -517,7 +517,7 @@ PY
     ] and
     .runtime.schema_version == 1 and
     .runtime.platform == "linux/amd64" and
-    .runtime.debian_snapshot == "20261010T000000Z" and
+    .runtime.debian_snapshot == "20261224T000000Z" and
     [.runtime.binaries[].name] == [
       "portable-ghar",
       "portable-ghar-controller",
@@ -604,7 +604,7 @@ PY
   mkdir -m 700 "$WORK/bin"
 
   run bash -c '
-    exec env GOTOOLCHAIN=go1.26.11 \
+    exec env GOTOOLCHAIN=go1.26.12 \
       go run ./internal/buildinfo/cmd/portable-ghar-build-identity \
       "$1" "$2" 2>"$3"
   ' _ "$version" "$commit" "$WORK/build-identity.stderr"
@@ -615,7 +615,7 @@ PY
   run env \
     PGHAR_EXPECTED_BUILD_VERSION="$version" \
     PGHAR_EXPECTED_BUILD_COMMIT="$commit" \
-    GOTOOLCHAIN=go1.26.11 \
+    GOTOOLCHAIN=go1.26.12 \
     go test \
     -run '^TestLinkedIdentity$' \
     -count=1 \
@@ -627,7 +627,7 @@ PY
   run env \
     PGHAR_EXPECTED_BUILD_VERSION="$version" \
     PGHAR_EXPECTED_BUILD_COMMIT="$commit" \
-    GOTOOLCHAIN=go1.26.11 \
+    GOTOOLCHAIN=go1.26.12 \
     go test \
     -run '^TestLinkedIdentity$' \
     -count=1 \
@@ -637,7 +637,7 @@ PY
 
   while IFS="$(printf '\t')" read -r name package; do
     run bash -c '
-      exec env GOTOOLCHAIN=go1.26.11 \
+      exec env GOTOOLCHAIN=go1.26.12 \
         go list -json "$1" 2>"$2"
     ' _ "$package" "$WORK/go-list.stderr"
     [ "$status" -eq 0 ]
@@ -652,7 +652,7 @@ PY
       CGO_ENABLED=0 \
       GOOS=linux \
       GOARCH=amd64 \
-      GOTOOLCHAIN=go1.26.11 \
+      GOTOOLCHAIN=go1.26.12 \
       go build \
       -trimpath \
       -buildvcs=false \
@@ -693,6 +693,41 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "candidate overlay preserves live runner version assertions" {
+  local overlay="$WORK/actual-overlay"
+  mkdir "$overlay"
+  git -C "$REPO_ROOT" archive HEAD | tar -x -C "$overlay"
+  git -C "$overlay" init -q
+  git -C "$overlay" add .
+  run python3 -B - "$REHEARSE" "$overlay" <<'PY'
+import ast
+import json
+import pathlib
+import sys
+
+script = pathlib.Path(sys.argv[1])
+root = pathlib.Path(sys.argv[2])
+source = script.read_text(encoding="utf-8")
+payload = source.split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+tree = ast.parse(payload, filename=str(script))
+assert isinstance(tree.body[-1], ast.Try)
+tree.body = tree.body[:-1]
+namespace = {}
+exec(compile(tree, str(script), "exec"), namespace)
+runtime = json.loads((root / "release/manifest.json").read_text())["runtime"]
+candidate = dict(runtime["runner_release"])
+# The exact-current path must run closure validation without rewriting files.
+namespace["apply_candidate_overlay"](root, runtime, candidate)
+namespace["subprocess"].run(["git", "diff", "--exit-code"], cwd=root, check=True)
+# Synthetic identity for a local overlay regression only; never a release.
+candidate["version"] = "v" + ".".join(map(str, (9, 876, 543)))
+namespace["apply_candidate_overlay"](root, runtime, candidate)
+PY
+  [ "$status" -eq 0 ]
+  run bash -c 'cd "$1" && go test ./cmd/portable-ghar-runner-gate ./tests/integration/testenv -run "TestRunVerifyImageIsBuildOnlyAndFailClosed|TestRunnerSessionObservesExactHeldGateSequenceAndNumericUser|TestScannerSessionCapturesExactRoleOrderAndReusesRunnerInventory" -count=1' bash "$overlay"
+  [ "$status" -eq 0 ]
+}
+
 @test "rehearsal treats Docker cleanup failure as terminal and rolls back output" {
   grep -F 'if completed.returncode != 0:' "$REHEARSE"
   grep -F 'failed_before_cleanup = sys.exc_info()[0] is not None' "$REHEARSE"
@@ -729,7 +764,12 @@ PY
 }
 
 @test "real candidate inventory closes every baseline token outside its authority manifest" {
-  run python3 -B - "$REPO_ROOT" "$MANIFEST" <<'PY'
+  # Candidate rehearsal overlays the working tree. The inventory binds the
+  # original committed baseline; the overlay itself is verified separately.
+  local baseline_tree="$WORK/baseline-tree"
+  mkdir "$baseline_tree"
+  git -C "$REPO_ROOT" archive HEAD | tar -x -C "$baseline_tree"
+  run python3 -B - "$baseline_tree" "$baseline_tree/release/manifest.json" "$REPO_ROOT" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -780,7 +820,9 @@ expected = {name: 0 for name in old}
 for entry in runtime["candidate_substitutions"]:
     expected[entry["token"]] += entry["count"]
 observed = {name: 0 for name in old}
-tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).split(b"\0")
+tracked = subprocess.check_output(
+    ["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], cwd=sys.argv[3]
+).split(b"\0")
 for raw_path in tracked:
     if not raw_path:
         continue
@@ -942,6 +984,56 @@ PY
     --runner-manifest "$WORK/runner.json" \
     --output "$WORK/output"
   [ "$status" -eq 1 ]
+}
+
+@test "exact-current rehearsal is explicitly limited to candidate identity" {
+  run python3 -B - "$REHEARSE" "$MANIFEST" <<'PYTEST'
+import ast
+import json
+import pathlib
+import sys
+
+script = pathlib.Path(sys.argv[1])
+source = script.read_text(encoding="utf-8")
+payload = source.split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+tree = ast.parse(payload, filename=str(script))
+assert isinstance(tree.body[-1], ast.Try)
+tree.body = tree.body[:-1]
+namespace = {}
+exec(compile(tree, str(script), "exec"), namespace)
+validate = namespace["validate_runner_relation"]
+baseline = json.loads(pathlib.Path(sys.argv[2]).read_text())["runtime"]["runner_release"]
+parts = namespace["version_tuple"](baseline["version"])
+newer = dict(baseline, version="v" + ".".join(map(str, (*parts[:2], parts[2]+1))))
+lower = dict(baseline, version="v" + ".".join(map(str, (parts[0]-1, *parts[1:]))))
+drift = dict(baseline, linux_x64_asset_size=baseline["linux_x64_asset_size"]+1)
+for kind, runner, allow, accepted in (
+    ("candidate", baseline, False, False),
+    ("candidate", baseline, True, True),
+    ("candidate", drift, False, False),
+    ("candidate", drift, True, False),
+    ("candidate", lower, False, False),
+    ("candidate", lower, True, False),
+    ("candidate", newer, False, True),
+    ("candidate", newer, True, True),
+    ("product", baseline, False, True),
+    ("product", baseline, True, False),
+    ("product", newer, False, False),
+):
+    try:
+        validate(kind, runner, baseline, allow)
+    except namespace["RehearsalError"]:
+        assert not accepted, (kind, allow, runner)
+    else:
+        assert accepted, (kind, allow, runner)
+PYTEST
+  [ "$status" -eq 0 ]
+  run "$REHEARSE" --release-kind product --version test \
+    --runner-manifest "$WORK/runner.json" --output "$WORK/output" --allow-current
+  [ "$status" -eq 2 ]
+  run "$REHEARSE" --release-kind candidate --version test \
+    --runner-manifest "$WORK/runner.json" --output "$WORK/output" --unknown
+  [ "$status" -eq 2 ]
 }
 
 @test "rehearsal rejects malformed candidate identity before Docker" {

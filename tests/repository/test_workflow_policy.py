@@ -14,6 +14,7 @@ Run: python3 -m unittest tests.repository.test_workflow_policy -v
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -52,7 +53,7 @@ EXPECTED_RUNTIME_RELEASE_CONTEXTS = {
 }
 CREATE_APP_TOKEN_ACTION = (
     "actions/create-github-app-token@"
-    "bcd2ba49218906704ab6c1aa796996da409d3eb1"
+    "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
 )
 # Scheduled vulnerability-watch jobs: not PR status checks and not release
 # jobs; they run on a weekly schedule (plus manual dispatch) and alert by
@@ -608,6 +609,24 @@ class RealCiWorkflowTest(unittest.TestCase):
                         },
                     )
                     self.assertNotEqual(result.returncode, 0)
+
+        # Exactly the trusted manual event may opt in, in observation and both
+        # independent builds; repository_dispatch does not receive the flag.
+        selection = ('if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; '
+                     'then args+=(--allow-current); fi; ')
+        for job_id in ("runner-candidate-admission", "runner-candidate-build-a",
+                       "runner-candidate-build-b"):
+            job_text = self._run_text(root["jobs"][job_id])
+            self.assertEqual(job_text.count(selection), 1)
+            self.assertEqual(job_text.count('"${args[@]}"'), 1)
+        for event_name, expected in (("workflow_dispatch", "baseline--allow-current"),
+                                     ("repository_dispatch", "baseline")):
+            result = subprocess.run(
+                ["bash", "-euc", 'args=(baseline); ' + selection + 'printf "%s" "${args[@]}"'],
+                env={**os.environ, "GITHUB_EVENT_NAME": event_name},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(result.stdout, expected)
 
         compare = root["jobs"]["runner-candidate-compare-attest"]
         compare_text = self._run_text(compare)

@@ -37,7 +37,7 @@ jobs:
           ref: ${{ github.sha }}
       - name: Observe exact official runner release
         id: observe
-        run: 'set -euo pipefail; source_commit="$(git rev-parse HEAD)"; source_tree="$(git rev-parse "HEAD^{tree}")"; test "$source_commit" = "$GITHUB_SHA"; mkdir -m 700 "$RUNNER_TEMP/runner-candidate"; set +e; scripts/release/observe-runner-release.sh --current-manifest release/manifest.json --output "$RUNNER_TEMP/runner-candidate/runner-release.json"; observer_rc=$?; set -e; if [ "$observer_rc" -eq 3 ]; then printf "candidate=false\nsource_commit=%s\nsource_tree=%s\n" "$source_commit" "$source_tree" >>"$GITHUB_OUTPUT"; exit 0; fi; test "$observer_rc" -eq 0; test -f "$RUNNER_TEMP/runner-candidate/runner-release.json"; runner_version="$(jq -er ''.version'' "$RUNNER_TEMP/runner-candidate/runner-release.json")"; evidence="$(jq -er ''.observation_evidence'' "$RUNNER_TEMP/runner-candidate/runner-release.json")"; [[ "$runner_version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; [[ "$evidence" =~ ^[0-9a-f]{64}$ ]]; artifact_version="${runner_version#v}-runner.${evidence}"; printf "candidate=true\nrunner_version=%s\nevidence=%s\nartifact_version=%s\nsource_commit=%s\nsource_tree=%s\n" "$runner_version" "$evidence" "$artifact_version" "$source_commit" "$source_tree" >>"$GITHUB_OUTPUT"'
+        run: 'set -euo pipefail; source_commit="$(git rev-parse HEAD)"; source_tree="$(git rev-parse "HEAD^{tree}")"; test "$source_commit" = "$GITHUB_SHA"; mkdir -m 700 "$RUNNER_TEMP/runner-candidate"; set +e; args=(--current-manifest release/manifest.json --output "$RUNNER_TEMP/runner-candidate/runner-release.json"); if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then args+=(--allow-current); fi; scripts/release/observe-runner-release.sh "${args[@]}"; observer_rc=$?; set -e; if [ "$observer_rc" -eq 3 ]; then printf "candidate=false\nsource_commit=%s\nsource_tree=%s\n" "$source_commit" "$source_tree" >>"$GITHUB_OUTPUT"; exit 0; fi; test "$observer_rc" -eq 0; test -f "$RUNNER_TEMP/runner-candidate/runner-release.json"; runner_version="$(jq -er ''.version'' "$RUNNER_TEMP/runner-candidate/runner-release.json")"; evidence="$(jq -er ''.observation_evidence'' "$RUNNER_TEMP/runner-candidate/runner-release.json")"; [[ "$runner_version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; [[ "$evidence" =~ ^[0-9a-f]{64}$ ]]; artifact_version="${runner_version#v}-runner.${evidence}"; printf "candidate=true\nrunner_version=%s\nevidence=%s\nartifact_version=%s\nsource_commit=%s\nsource_tree=%s\n" "$runner_version" "$evidence" "$artifact_version" "$source_commit" "$source_tree" >>"$GITHUB_OUTPUT"'
       - name: Upload exact candidate manifest
         if: steps.observe.outputs.candidate == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -64,7 +64,7 @@ jobs:
     outputs:
       tree_tar_sha256: ${{ steps.package.outputs.tree_tar_sha256 }}
     env:
-      GOTOOLCHAIN: go1.26.11
+      GOTOOLCHAIN: go1.26.12
       SOURCE_COMMIT: ${{ needs.runner-candidate-admission.outputs.source_commit }}
       SOURCE_TREE: ${{ needs.runner-candidate-admission.outputs.source_tree }}
       ARTIFACT_VERSION: ${{ needs.runner-candidate-admission.outputs.artifact_version }}
@@ -77,18 +77,18 @@ jobs:
       - name: Prove exact source identity
         run: 'set -euo pipefail; test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"; test "$(git rev-parse "HEAD^{tree}")" = "$SOURCE_TREE"'
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Install Bats
-        uses: bats-core/bats-action@77d6fb60505b4d0d1d73e48bd035b55074bbfb43 # 4.0.0
+        uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
       - name: Download exact candidate manifest
         env:
           GH_TOKEN: ${{ github.token }}
         run: 'set -euo pipefail; mkdir -m 700 "$RUNNER_TEMP/candidate-runner"; gh run download "$GITHUB_RUN_ID" --name runner-candidate-manifest --dir "$RUNNER_TEMP/candidate-runner"; test "$(find "$RUNNER_TEMP/candidate-runner" -type f | wc -l)" -eq 1; test -f "$RUNNER_TEMP/candidate-runner/runner-release.json"'
       - name: Rehearse candidate runtime and package deterministic tree
         id: package
-        run: 'set -euo pipefail; export GOCACHE="$RUNNER_TEMP/workflow-go-build-a" GOMODCACHE="$RUNNER_TEMP/workflow-go-mod-a"; mkdir -m 700 "$GOCACHE" "$GOMODCACHE"; scripts/release/rehearse-runtime.sh --release-kind candidate --version "$ARTIFACT_VERSION" --runner-manifest "$RUNNER_TEMP/candidate-runner/runner-release.json" --output "$RUNNER_TEMP/runtime-tree"; source_epoch="$(git show -s --format=%ct HEAD)"; tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime --mtime="@$source_epoch" --owner=0 --group=0 --numeric-owner -cf "$RUNNER_TEMP/publication-tree.tar" -C "$RUNNER_TEMP/runtime-tree" .; tree_tar_sha256="$(sha256sum "$RUNNER_TEMP/publication-tree.tar" | awk ''{print $1}'')"; printf "tree_tar_sha256=%s\n" "$tree_tar_sha256" >>"$GITHUB_OUTPUT"'
+        run: 'set -euo pipefail; export GOCACHE="$RUNNER_TEMP/workflow-go-build-a" GOMODCACHE="$RUNNER_TEMP/workflow-go-mod-a"; mkdir -m 700 "$GOCACHE" "$GOMODCACHE"; args=(--release-kind candidate --version "$ARTIFACT_VERSION" --runner-manifest "$RUNNER_TEMP/candidate-runner/runner-release.json" --output "$RUNNER_TEMP/runtime-tree"); if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then args+=(--allow-current); fi; scripts/release/rehearse-runtime.sh "${args[@]}"; source_epoch="$(git show -s --format=%ct HEAD)"; tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime --mtime="@$source_epoch" --owner=0 --group=0 --numeric-owner -cf "$RUNNER_TEMP/publication-tree.tar" -C "$RUNNER_TEMP/runtime-tree" .; tree_tar_sha256="$(sha256sum "$RUNNER_TEMP/publication-tree.tar" | awk ''{print $1}'')"; printf "tree_tar_sha256=%s\n" "$tree_tar_sha256" >>"$GITHUB_OUTPUT"'
       - name: Upload candidate rebuild A
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -114,7 +114,7 @@ jobs:
     outputs:
       tree_tar_sha256: ${{ steps.package.outputs.tree_tar_sha256 }}
     env:
-      GOTOOLCHAIN: go1.26.11
+      GOTOOLCHAIN: go1.26.12
       SOURCE_COMMIT: ${{ needs.runner-candidate-admission.outputs.source_commit }}
       SOURCE_TREE: ${{ needs.runner-candidate-admission.outputs.source_tree }}
       ARTIFACT_VERSION: ${{ needs.runner-candidate-admission.outputs.artifact_version }}
@@ -127,18 +127,18 @@ jobs:
       - name: Prove exact source identity
         run: 'set -euo pipefail; test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"; test "$(git rev-parse "HEAD^{tree}")" = "$SOURCE_TREE"'
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Install Bats
-        uses: bats-core/bats-action@77d6fb60505b4d0d1d73e48bd035b55074bbfb43 # 4.0.0
+        uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
       - name: Download exact candidate manifest
         env:
           GH_TOKEN: ${{ github.token }}
         run: 'set -euo pipefail; mkdir -m 700 "$RUNNER_TEMP/candidate-runner"; gh run download "$GITHUB_RUN_ID" --name runner-candidate-manifest --dir "$RUNNER_TEMP/candidate-runner"; test "$(find "$RUNNER_TEMP/candidate-runner" -type f | wc -l)" -eq 1; test -f "$RUNNER_TEMP/candidate-runner/runner-release.json"'
       - name: Rehearse candidate runtime and package deterministic tree
         id: package
-        run: 'set -euo pipefail; export GOCACHE="$RUNNER_TEMP/workflow-go-build-b" GOMODCACHE="$RUNNER_TEMP/workflow-go-mod-b"; mkdir -m 700 "$GOCACHE" "$GOMODCACHE"; scripts/release/rehearse-runtime.sh --release-kind candidate --version "$ARTIFACT_VERSION" --runner-manifest "$RUNNER_TEMP/candidate-runner/runner-release.json" --output "$RUNNER_TEMP/runtime-tree"; source_epoch="$(git show -s --format=%ct HEAD)"; tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime --mtime="@$source_epoch" --owner=0 --group=0 --numeric-owner -cf "$RUNNER_TEMP/publication-tree.tar" -C "$RUNNER_TEMP/runtime-tree" .; tree_tar_sha256="$(sha256sum "$RUNNER_TEMP/publication-tree.tar" | awk ''{print $1}'')"; printf "tree_tar_sha256=%s\n" "$tree_tar_sha256" >>"$GITHUB_OUTPUT"'
+        run: 'set -euo pipefail; export GOCACHE="$RUNNER_TEMP/workflow-go-build-b" GOMODCACHE="$RUNNER_TEMP/workflow-go-mod-b"; mkdir -m 700 "$GOCACHE" "$GOMODCACHE"; args=(--release-kind candidate --version "$ARTIFACT_VERSION" --runner-manifest "$RUNNER_TEMP/candidate-runner/runner-release.json" --output "$RUNNER_TEMP/runtime-tree"); if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then args+=(--allow-current); fi; scripts/release/rehearse-runtime.sh "${args[@]}"; source_epoch="$(git show -s --format=%ct HEAD)"; tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime --mtime="@$source_epoch" --owner=0 --group=0 --numeric-owner -cf "$RUNNER_TEMP/publication-tree.tar" -C "$RUNNER_TEMP/runtime-tree" .; tree_tar_sha256="$(sha256sum "$RUNNER_TEMP/publication-tree.tar" | awk ''{print $1}'')"; printf "tree_tar_sha256=%s\n" "$tree_tar_sha256" >>"$GITHUB_OUTPUT"'
       - name: Upload candidate rebuild B
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -237,7 +237,7 @@ jobs:
         run: 'set -euo pipefail; mkdir -m 700 "$RUNNER_TEMP/publication"; gh run download "$GITHUB_RUN_ID" --name runner-candidate-publication-bundle --dir "$RUNNER_TEMP/publication"; test -f "$RUNNER_TEMP/publication/publication-bundle.tar"; test "$(find "$RUNNER_TEMP/publication" -type f | wc -l)" -eq 1; test "$(sha256sum "$RUNNER_TEMP/publication/publication-bundle.tar" | awk ''{print $1}'')" = "$PUBLICATION_BUNDLE_SHA256"; python3 -c "import pathlib,sys,tarfile; t=tarfile.open(sys.argv[1],''r:''); m=t.getmembers(); n=[x.name for x in m]; assert m and len(n)==len(set(n)); assert all(x.isfile() or x.isdir() for x in m); assert all(not pathlib.PurePosixPath(x).is_absolute() and ''..'' not in pathlib.PurePosixPath(x).parts for x in n)" "$RUNNER_TEMP/publication/publication-bundle.tar"; mkdir -m 700 "$RUNNER_TEMP/publication/tree"; tar -xf "$RUNNER_TEMP/publication/publication-bundle.tar" -C "$RUNNER_TEMP/publication/tree" --no-same-owner; scripts/release/compare-runtime-rebuilds.sh "$RUNNER_TEMP/publication/tree" "$RUNNER_TEMP/publication/tree"; jq -e --arg version "$ARTIFACT_VERSION" --arg commit "$SOURCE_COMMIT" --arg tree "$SOURCE_TREE" --arg runner "$RUNNER_VERSION" --arg evidence "$EVIDENCE" ''.release_kind == "candidate" and .version == $version and .source.commit == $commit and .source.tree == $tree and .runner_release.version == $runner and .runner_release.observation_evidence == $evidence'' "$RUNNER_TEMP/publication/tree/runtime-release.json" >/dev/null'
       - name: Mint release-settings read token
         id: release-settings-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.PORTABLE_GHAR_RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.PORTABLE_GHAR_RELEASE_APP_PRIVATE_KEY }}
