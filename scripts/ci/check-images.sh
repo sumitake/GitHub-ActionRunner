@@ -199,12 +199,28 @@ while [ "$i" -lt "$image_count" ]; do
     exit 1
   fi
 
-  docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
-
   if [ "$id_a" != "$id_b" ]; then
+    docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
     printf 'check-images: %s is not reproducible: %s != %s\n' "$name" "$id_a" "$id_b" >&2
     exit 1
   fi
+
+  if [ "$name" = runner ]; then
+    # Use the same final-image inspection as candidate/product qualification,
+    # against one of the identical images already built by this gate.
+    script_dir="${BASH_SOURCE[0]%/*}"
+    if ! expected_version="$(jq -er '.runtime.runner_release.version | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' "$script_dir/../../release/manifest.json")" ||
+      ! inspection_script="$(<"$script_dir/../release/inspect-runner-image.sh")" ||
+      [ -z "$inspection_script" ] ||
+      ! inspection="$(docker run --rm --network none --user 65532:65532 --entrypoint /bin/sh "$tag_a" -ceu "$inspection_script" runner-inspect "$expected_version")" ||
+      [ -n "$inspection" ]; then
+      docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
+      printf 'check-images: runner inspection failed\n' >&2
+      exit 1
+    fi
+  fi
+
+  docker image rm -f "$tag_a" "$tag_b" >/dev/null 2>&1 || true
 
   printf 'check-images: %s builds reproducibly (%s)\n' "$name" "$id_a"
 
