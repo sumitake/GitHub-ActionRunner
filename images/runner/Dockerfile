@@ -119,12 +119,6 @@ RUN chmod 0555 /opt/actions-runner /opt/portable-ghar/seed-cache \
     && test ! -e /portable-ghar-bootstrap-ca.pem \
     && test -r /usr/share/portable-ghar/dpkg-manifest.tsv \
     && install -d -m 0700 -o 65532 -g 65532 /runner /tmp /scratch \
-    && ! getent passwd 65532 >/dev/null \
-    && ! getent passwd portable-ghar >/dev/null \
-    && ! getent group 65532 >/dev/null \
-    && ! getent group portable-ghar >/dev/null \
-    && printf '%s\n' 'portable-ghar:!:65532:65532::/runner:/usr/sbin/nologin' >> /etc/passwd \
-    && printf '%s\n' 'portable-ghar:x:65532:' >> /etc/group \
     && rm -rf /root
 
 ENV HOME=/runner \

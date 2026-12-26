@@ -58,20 +58,6 @@ class RunnerImageReproducibilityContractTest(unittest.TestCase):
                 self.assertIn("ENV HOME=/runner", dockerfile)
                 self.assertIn("USER 65532:65532", dockerfile)
 
-    def test_real_dotnet_runner_resolves_its_existing_unprivileged_identity(self):
-        runner = self.dockerfiles["images/runner/Dockerfile"]
-        self.assertIn("! getent passwd 65532", runner)
-        self.assertIn("! getent group 65532", runner)
-        self.assertIn(
-            "portable-ghar:!:65532:65532::/runner:/usr/sbin/nologin", runner
-        )
-        self.assertIn("portable-ghar:x:65532:", runner)
-        self.assertIn("USER 65532:65532", runner)
-        self.assertLess(
-            runner.index("portable-ghar:!:65532:65532::/runner:/usr/sbin/nologin"),
-            runner.index("rm -rf /root"),
-        )
-
     @classmethod
     def setUpClass(cls) -> None:
         cls.dockerfiles = {

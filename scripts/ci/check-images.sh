@@ -217,7 +217,8 @@ while [ "$i" -lt "$image_count" ]; do
     elif inspection="$(docker run --rm --network none --user 65532:65532 --entrypoint /bin/sh "$tag_a" -ceu "$inspection_script" runner-inspect "$expected_version")"; then
       if [ -n "$inspection" ]; then inspection_phase=output; fi
     else
-      case "$?" in
+      inspection_status=$?
+      case "$inspection_status" in
       21) inspection_phase=identity ;;
       22) inspection_phase=layout ;;
       23) inspection_phase=overlay-before ;;
@@ -229,13 +230,18 @@ while [ "$i" -lt "$image_count" ]; do
       29) inspection_phase=listener-version ;;
       30) inspection_phase=listener-runtime ;;
       31) inspection_phase=listener-launch ;;
-      32) inspection_phase=listener-signal ;;
       33) inspection_phase=listener-network ;;
       34) inspection_phase=listener-missing-file ;;
       35) inspection_phase=listener-after-args ;;
       36) inspection_phase=listener-command ;;
       37) inspection_phase=listener-before-args ;;
-      *) inspection_phase=container ;;
+      *)
+        if [ "$inspection_status" -ge 128 ] && [ "$inspection_status" -le 255 ]; then
+          inspection_phase="listener-exit-$inspection_status"
+        else
+          inspection_phase=container
+        fi
+        ;;
       esac
     fi
     if [ -n "$inspection_phase" ]; then

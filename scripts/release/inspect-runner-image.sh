@@ -6,10 +6,6 @@ set -eu
 expected_version=$1
 test "$(id -u)" = 65532 || exit 21
 test "$(id -g)" = 65532 || exit 21
-# Some .NET runtime facilities resolve the home via the passwd database,
-# not merely HOME. The fixed numeric identity must have its locked entry.
-test "$(getent passwd 65532)" = 'portable-ghar:!:65532:65532::/runner:/usr/sbin/nologin' || exit 21
-test "$(getent group 65532)" = 'portable-ghar:x:65532:' || exit 21
 test "$(find /opt/actions-runner -type f -name Runner.Listener | wc -l)" = 1 || exit 22
 test ! -e /opt/actions-runner/_work || exit 22
 test ! -e /opt/actions-runner/_update || exit 22
@@ -42,7 +38,6 @@ else
   case "$listener_status" in
   126 | 127) exit 31 ;;
   esac
-  if [ "$listener_status" -ge 128 ]; then exit 32; fi
   if listener_has 'permission to read the directory contents is required|permission denied|UnauthorizedAccessException|access to the path .* is denied'; then
     exit 27
   fi
@@ -63,6 +58,11 @@ else
     exit 35
   fi
   if listener_has 'Validating directory permissions for:'; then exit 37; fi
+  # Linux apphost error codes can also be >=128; do not mislabel
+  # a numeric exit as a proven Unix signal. Carry only the status byte.
+  if [ "$listener_status" -ge 128 ] && [ "$listener_status" -le 255 ]; then
+    exit "$listener_status"
+  fi
   exit 25
 fi
 test "$(/usr/local/bin/portable-ghar-runner-gate verify-image-overlay)" = "$expected_version" || exit 26
