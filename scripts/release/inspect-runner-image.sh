@@ -77,7 +77,12 @@ else
       ;;
     *) missing_name=other ;;
     esac
-    printf 'runner-inspection-detail:class=%s:file=%s:exit=%s\n' "$missing_class" "$missing_name" "$listener_status" >&2
+    # Only public .NET/vendor method identifiers, with no arguments, paths
+    # or exception text. Identify the actual throw site for missing-file errors.
+    methods="$(listener_private | sed -nE 's/^[[:space:]]*at ((System|Microsoft|GitHub)[.][A-Za-z0-9_.+]+)[(].*/\1/p' |
+      awk 'length($0) <= 96 && n < 4 {printf "%s%s", n++ ? "," : "", $0}')"
+    if [ -z "$methods" ]; then methods=unavailable; fi
+    printf 'runner-inspection-detail:class=%s:file=%s:exit=%s:methods=%s\n' "$missing_class" "$missing_name" "$listener_status" "$methods" >&2
     exit 34
   fi
   if listener_has 'Arguments parsed'; then
