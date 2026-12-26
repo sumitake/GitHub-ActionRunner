@@ -761,7 +761,12 @@ PY
 }
 
 @test "real candidate inventory closes every baseline token outside its authority manifest" {
-  run python3 -B - "$REPO_ROOT" "$MANIFEST" <<'PY'
+  # Candidate rehearsal overlays the working tree. The inventory binds the
+  # original committed baseline; the overlay itself is verified separately.
+  local baseline_tree="$WORK/baseline-tree"
+  mkdir "$baseline_tree"
+  git -C "$REPO_ROOT" archive HEAD | tar -x -C "$baseline_tree"
+  run python3 -B - "$baseline_tree" "$baseline_tree/release/manifest.json" "$REPO_ROOT" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -812,7 +817,9 @@ expected = {name: 0 for name in old}
 for entry in runtime["candidate_substitutions"]:
     expected[entry["token"]] += entry["count"]
 observed = {name: 0 for name in old}
-tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).split(b"\0")
+tracked = subprocess.check_output(
+    ["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], cwd=sys.argv[3]
+).split(b"\0")
 for raw_path in tracked:
     if not raw_path:
         continue
