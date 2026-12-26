@@ -66,10 +66,17 @@ qualification, drain, selection, canary, and enable effects may not.
 
 ## Candidate build and qualification
 
-Prefer a prebuilt, signed, attested image produced by the governed release
-workflow. The target independently verifies every manifest, digest, platform,
-license, SBOM, provenance subject, and immutable image identity before it
-accepts the candidate.
+Use the signed, attested release evidence produced by the governed release
+workflow. The official upstream runner image is not a public release asset.
+Materialize it on an authorized Linux/amd64 build host using the
+[qualified upstream acquisition procedure](../../README.md#release-and-security).
+That procedure validates the source-bound attestation, downloads the exact
+official runner archive, and verifies the locally reproduced OCI archive
+against the attested reference. The target independently verifies every
+manifest, digest, platform, applicable distribution license, complete SBOM
+inventory, provenance subject, and immutable image identity before it accepts
+the candidate. Unresolved upstream-license inventory entries are not
+redistribution authorization.
 
 Image identity is the content-addressed image ID: `sha256:` followed by the
 OCI config digest of each release archive. `docker load` preserves that ID on
@@ -85,8 +92,10 @@ the current host design because its wrapper forces an admin-only home. A QTS
 build therefore requires the separately approved admin execution path, or the
 approved run-plus-exec-plus-commit recovery path from an already retained
 rollback image. That exception applies only to the build step. It does not
-authorize controller execution as admin or weaken the image checks. A
-governed prebuilt image is the normal path.
+authorize controller execution as admin or weaken the image checks. The
+normal path is a prebuilt local image from the authorized build host: verify
+it there and supply the exact image to the target within the approved
+execution packet.
 
 Qualification must positively prove:
 

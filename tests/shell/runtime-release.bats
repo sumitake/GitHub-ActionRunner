@@ -159,10 +159,43 @@ def make_oci(path):
 for directory in ("bin", "images", "sbom", "notices"):
     (root / directory).mkdir(parents=True, mode=0o755)
 put(root / "bin/portable-ghar", b"\x7fELFfixture\n", 0o555)
-graph = make_oci(root / "images/runner.oci.tar")
+graph = make_oci(root / "images/network-adapter.oci.tar")
+image = root / "images/network-adapter.oci.tar"
+reference = {
+    "schema_version": 1,
+    "acquisition": "official-upstream",
+    "image": {
+        "path": "images/runner.oci.tar",
+        "type": "oci-image",
+        "size": image.stat().st_size,
+        "sha256": file_digest(image),
+        "oci_graph": graph,
+    },
+}
+if variant == "bad-runner-reference":
+    reference["image"]["sha256"] = "unverified"
+put(root / "runner-image.json", canonical(reference))
 put(
     root / "sbom/runner.spdx.json",
-    canonical({"SPDXID": "SPDXRef-DOCUMENT", "spdxVersion": "SPDX-2.3"}),
+    canonical({
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "spdxVersion": "SPDX-2.3",
+        "packages": [{
+            "SPDXID": "SPDXRef-runner",
+            "primaryPackagePurpose": "CONTAINER",
+            "versionInfo": graph["manifest_digest"],
+            "checksums": [{
+                "algorithm": "SHA256",
+                "checksumValue": ("f" * 64 if variant == "bad-runner-inventory"
+                                  else graph["manifest_digest"][7:]),
+            }],
+        }],
+        "relationships": [{
+            "spdxElementId": "SPDXRef-DOCUMENT",
+            "relationshipType": "DESCRIBES",
+            "relatedSpdxElement": "SPDXRef-runner",
+        }],
+    }),
 )
 put(
     root / "notices/THIRD-PARTY-NOTICES.txt",
@@ -185,9 +218,10 @@ put(root / "runner-release.json", canonical(runner))
 subjects = []
 for relative, kind in (
     ("bin/portable-ghar", "binary"),
-    ("images/runner.oci.tar", "oci-image"),
+    ("images/network-adapter.oci.tar", "oci-image"),
     ("notices/THIRD-PARTY-NOTICES.txt", "notices"),
     ("runner-release.json", "runner-manifest"),
+    ("runner-image.json", "runner-image-reference"),
     ("sbom/runner.spdx.json", "sbom"),
 ):
     path = root / relative
@@ -1163,6 +1197,26 @@ PYTEST
   rm -rf "$WORK/a" "$WORK/b"
   write_runtime_tree "$WORK/a" graph-mismatch
   write_runtime_tree "$WORK/b" graph-mismatch
+  run "$COMPARE" "$WORK/a" "$WORK/b"
+  [ "$status" -eq 1 ]
+}
+
+@test "public comparator rejects vendor archive bytes and malformed runner reference" {
+  write_runtime_tree "$WORK/a"
+  write_runtime_tree "$WORK/b"
+  cp "$WORK/b/images/network-adapter.oci.tar" "$WORK/b/images/runner.oci.tar"
+  run "$COMPARE" "$WORK/a" "$WORK/b"
+  [ "$status" -eq 1 ]
+
+  rm -rf "$WORK/a" "$WORK/b"
+  write_runtime_tree "$WORK/a" bad-runner-reference
+  write_runtime_tree "$WORK/b" bad-runner-reference
+  run "$COMPARE" "$WORK/a" "$WORK/b"
+  [ "$status" -eq 1 ]
+
+  rm -rf "$WORK/a" "$WORK/b"
+  write_runtime_tree "$WORK/a" bad-runner-inventory
+  write_runtime_tree "$WORK/b" bad-runner-inventory
   run "$COMPARE" "$WORK/a" "$WORK/b"
   [ "$status" -eq 1 ]
 }

@@ -10,15 +10,14 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' \
-    'usage: rehearse-runtime.sh --release-kind candidate|product --version VERSION --runner-manifest PATH --output PATH [--allow-current]' >&2
+    'usage: rehearse-runtime.sh --release-kind candidate|product --version VERSION --runner-manifest PATH --output PATH [--allow-current] [--qualified-manifest PATH]' >&2
 }
 
-if { [ "$#" -ne 8 ] && [ "$#" -ne 9 ]; } ||
+if [ "$#" -lt 8 ] ||
   [ "$1" != "--release-kind" ] ||
   [ "$3" != "--version" ] ||
   [ "$5" != "--runner-manifest" ] ||
-  [ "$7" != "--output" ] ||
-  { [ "$#" -eq 9 ] && { [ "$9" != "--allow-current" ] || [ "$2" != "candidate" ]; }; }; then
+  [ "$7" != "--output" ]; then
   usage
   exit 2
 fi
@@ -27,8 +26,35 @@ release_kind=$2
 version=$4
 runner_manifest=$6
 output=$8
+shift 8
+allow_current=
+qualified_manifest=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+  --allow-current)
+    [ -z "$allow_current" ] && [ "$release_kind" = candidate ] || {
+      usage
+      exit 2
+    }
+    allow_current=$1
+    shift
+    ;;
+  --qualified-manifest)
+    [ -z "$qualified_manifest" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || {
+      usage
+      exit 2
+    }
+    qualified_manifest=$2
+    shift 2
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+  esac
+done
 
-python3 - "$release_kind" "$version" "$runner_manifest" "$output" "$(dirname "$0")/../.." "${9-}" <<'PY'
+python3 - "$release_kind" "$version" "$runner_manifest" "$output" "$(dirname "$0")/../.." "$allow_current" "$qualified_manifest" <<'PY'
 import datetime
 import enum
 import hashlib
@@ -1196,7 +1222,7 @@ def spdx_document_root(value, expected_digest):
     return root_id
 
 
-def generate_notices(sbom_rows, exceptions, output, subject_digests=None):
+def generate_notices(sbom_rows, exceptions, output, subject_digests=None, *, upstream_runner=False):
     if subject_digests is not None and set(subject_digests) != {subject for subject, _ in sbom_rows}:
         reject("SPDX subject registry")
     exception_map = {
@@ -1251,6 +1277,12 @@ def generate_notices(sbom_rows, exceptions, output, subject_digests=None):
         "",
         "subject\tpurl\tversion\tlicense\tpackage",
     ]
+    if upstream_runner:
+        lines[2:2] = [
+            "Scope: distributed artifacts only. The separately acquired runner image is not distributed.",
+            "Its complete scanner inventory (including unresolved licenses) is in sbom/runner.spdx.json.",
+            "",
+        ]
     lines.extend("\t".join(row) for row in rows)
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -1493,6 +1525,50 @@ def add_subject(subjects, stage, relative, subject_type, graph=None):
     subjects.append(record)
 
 
+RUNNER_IMAGE_PATH = "images/runner.oci.tar"
+RUNNER_REFERENCE_PATH = "runner-image.json"
+
+
+def reference_upstream_runner(stage, subjects, sbom_rows, subject_digests):
+    """Bind the locally built image and its SPDX inventory, never its bytes, for publication."""
+    matches = [item for item in subjects if item["path"] == RUNNER_IMAGE_PATH]
+    rows = [(relative, path) for relative, path in sbom_rows if relative == RUNNER_IMAGE_PATH]
+    if len(matches) != 1 or len(rows) != 1:
+        reject("runner image registry")
+    image = matches[0]
+    if (
+        image["type"] != "oci-image"
+        or image["oci_graph"]["manifest_digest"] != "sha256:" + subject_digests[RUNNER_IMAGE_PATH]
+    ):
+        reject("runner image registry")
+    # The raw scanner inventory remains intact, including NOASSERTION. Since
+    # this image is not distributed, no redistribution license is asserted.
+    spdx_document_root(read_json(rows[0][1]), subject_digests[RUNNER_IMAGE_PATH])
+    if rows[0][1] != stage / "sbom/runner.spdx.json":
+        reject("runner SBOM path")
+    (stage / RUNNER_REFERENCE_PATH).write_bytes(canonical_json({
+        "schema_version": 1,
+        "acquisition": "official-upstream",
+        "image": image,
+    }))
+    subjects.remove(image)
+    add_subject(subjects, stage, RUNNER_REFERENCE_PATH, "runner-image-reference")
+    return (
+        [(relative, path) for relative, path in sbom_rows if relative != RUNNER_IMAGE_PATH],
+        {relative: digest for relative, digest in subject_digests.items() if relative != RUNNER_IMAGE_PATH},
+    )
+
+
+def withhold_upstream_runner(stage, destination):
+    image = read_json(stage / RUNNER_REFERENCE_PATH)["image"]
+    runner_image = stage / RUNNER_IMAGE_PATH
+    if (runner_image.stat().st_size != image["size"]
+            or sha256_file(runner_image) != image["sha256"]
+            or oci_graph(runner_image) != image["oci_graph"]):
+        reject("runner image reference mismatch")
+    os.rename(runner_image, destination)
+
+
 def write_authority_files(
     stage,
     release_kind,
@@ -1563,12 +1639,41 @@ def validate_runner_relation(release_kind, runner, baseline, allow_current):
         reject("candidate runner identity")
 
 
+def verify_qualified_manifest(path, kind, version, runner, commit, tree, repository, env, log):
+    # The source-bound hosted attestation is verified before any acquisition.
+    # The manifest binds every public subject and exact local image reference.
+    identity = read_json(path)
+    digest = sha256_file(path)
+    if (
+        not isinstance(identity, dict)
+        or not isinstance(identity.get("source"), dict)
+        or identity["source"].get("commit") != commit
+        or identity["source"].get("tree") != tree
+        or identity.get("runner_release") != runner
+        or identity.get("version") != version
+        or identity.get("release_kind") != kind
+    ):
+        reject("qualified identity")
+    workflow = "runner-release-candidate.yml" if kind == "candidate" else "release.yml"
+    run(
+        ["gh", "attestation", "verify", os.fspath(path),
+         "--repo", "sumitake/GitHub-ActionRunner",
+         "--signer-workflow", f"sumitake/GitHub-ActionRunner/.github/workflows/{workflow}",
+         "--source-digest", commit, "--deny-self-hosted-runners"],
+        cwd=repository, env=env, log=log, timeout=120,
+    )
+    if sha256_file(path) != digest:
+        reject("qualified identity")
+    return digest
+
+
 def main():
     set_stage(RehearsalStage.SOURCE)
-    if len(sys.argv) != 7 or sys.argv[6] not in ("", "--allow-current"):
+    if len(sys.argv) != 8 or sys.argv[6] not in ("", "--allow-current"):
         return 2
     release_kind, version, runner_manifest_arg, output_arg, repository_arg = sys.argv[1:6]
     allow_current = sys.argv[6] == "--allow-current"
+    qualified_arg = sys.argv[7]
     if release_kind not in ("candidate", "product"):
         reject("release kind")
     if (
@@ -1578,6 +1683,12 @@ def main():
     ):
         reject("release version")
     output = validate_new_output(output_arg)
+    qualified_manifest = None
+    if qualified_arg:
+        supplied = pathlib.Path(qualified_arg).absolute()
+        qualified_manifest = supplied.resolve(strict=True)
+        if supplied != qualified_manifest or not qualified_manifest.is_file() or qualified_manifest == output:
+            reject("qualified manifest")
     runner_path = pathlib.Path(runner_manifest_arg)
     runner = validate_runner(read_json(runner_path))
     try:
@@ -1608,6 +1719,8 @@ def main():
     )
     if any(shutil.which(command) is None for command in required_commands):
         reject("missing prerequisite")
+    if qualified_manifest is not None and shutil.which("gh") is None:
+        reject("missing attestation verifier")
     dirty = subprocess.run(
         ["git", "status", "--porcelain=v1", "--untracked-files=all"],
         cwd=repository,
@@ -1655,6 +1768,12 @@ def main():
     builder_created = False
     output_committed = False
     try:
+        qualified_digest = None
+        if qualified_manifest is not None:
+            qualified_digest = verify_qualified_manifest(
+                qualified_manifest, release_kind, version, runner, source_commit,
+                source_tree, repository, env, log,
+            )
         for directory in (downloads, tools_directory, caches, docker_config):
             directory.mkdir(mode=0o700)
         run(
@@ -2241,7 +2360,11 @@ def main():
             )
             for relative, _ in sbom_rows
         }
-        generate_notices(sbom_rows, runtime["license_exceptions"], notices, subject_digests)
+        distributed_rows, distributed_digests = reference_upstream_runner(
+            stage, subjects, sbom_rows, subject_digests,
+        )
+        generate_notices(distributed_rows, runtime["license_exceptions"], notices,
+                         distributed_digests, upstream_runner=True)
         os.chmod(notices, 0o444)
         add_subject(
             subjects,
@@ -2272,6 +2395,7 @@ def main():
 
         text_authorities = [
             stage / "runner-release.json",
+            stage / RUNNER_REFERENCE_PATH,
             stage / "runtime-release.json",
             stage / "checksums.txt",
             stage / "provenance-subjects.json",
@@ -2280,6 +2404,7 @@ def main():
         ]
         expected_text = {
             "runner-release.json",
+            RUNNER_REFERENCE_PATH,
             "runtime-release.json",
             "checksums.txt",
             "provenance-subjects.json",
@@ -2333,6 +2458,10 @@ def main():
                 os.chmod(path, 0o555 if subject and subject["type"] == "binary" else 0o444)
 
         set_stage(RehearsalStage.COMPARE)
+        # No public workflow artifact may contain upstream runner bytes.
+        # Preserve the archive only inside this disposable work directory.
+        local_runner = work / "runner.oci.tar"
+        withhold_upstream_runner(stage, local_runner)
         comparator = clone / "scripts/release/compare-runtime-rebuilds.sh"
         run(
             [os.fspath(comparator), os.fspath(stage), os.fspath(stage)],
@@ -2341,6 +2470,19 @@ def main():
             log=log,
             timeout=1800,
         )
+
+        if qualified_manifest is not None:
+            if sha256_file(stage / "runtime-release.json") != qualified_digest:
+                reject("qualified identity")
+            if sha256_file(qualified_manifest) != qualified_digest:
+                reject("qualified identity")
+            # The local-only output is a separate, non-publishable directory.
+            # Move both artifacts atomically as one directory after validation.
+            local_output = work / "local-output"
+            local_output.mkdir(mode=0o700)
+            os.rename(stage, local_output / "publication")
+            os.rename(local_runner, local_output / "runner.oci.tar")
+            stage = local_output
 
         set_stage(RehearsalStage.CLEANUP)
         if loaded_image is not None:

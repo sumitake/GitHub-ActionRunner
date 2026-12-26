@@ -228,6 +228,8 @@ def load_assets(root: pathlib.Path) -> dict[str, dict]:
         relative_seen.add(relative.as_posix())
         name = relative.name
         validate_basename(name)
+        if name.lower() == "runner.oci.tar":
+            reject("upstream runner bytes are not a publication asset")
         folded = name.lower()
         if name in assets or folded in folded_seen:
             reject("duplicate asset basename")
@@ -249,6 +251,8 @@ def load_assets(root: pathlib.Path) -> dict[str, dict]:
             "relative": relative.as_posix(),
             "size": expected_size,
         }
+    if "runner-image.json" not in assets or assets["runner-image.json"]["relative"] != "runner-image.json":
+        reject("runner image reference missing")
     provenance_name = manifest_path.name
     validate_basename(provenance_name)
     if provenance_name in assets or provenance_name.lower() in folded_seen:
@@ -304,7 +308,8 @@ def load_release_identity(
     return (
         f"portable-ghar runner candidate {version}",
         f"Qualified immutable runner candidate {version} bound to observation "
-        f"{evidence}.",
+        f"{evidence}. Runner image acquired directly from the official upstream "
+        "release for local reproduction against the attested runner-image.json reference.",
     )
 
 
