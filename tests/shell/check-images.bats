@@ -254,10 +254,10 @@ PY
   run env \
     DOCKER_CALLS="$TMP_DIR/docker.calls" \
     EXPECTED_CREATED="$expected_created" \
-    INSPECTION_FAIL=134 \
+    INSPECTION_FAIL=25 \
     PATH="$TMP_DIR/bin" \
     "$(command -v bash)" "$SCRIPT" "$TMP_DIR/manifest.json"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"runner inspection failed phase=listener-exit-134"* ]]
+  [[ "$output" == *"runner inspection failed phase=listener"* ]]
   grep -Fq 'image rm -f portable-ghar-check-images:runner-a portable-ghar-check-images:runner-b' "$TMP_DIR/docker.calls"
 }

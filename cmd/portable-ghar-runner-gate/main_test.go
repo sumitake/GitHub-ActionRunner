@@ -385,8 +385,9 @@ func TestLoadGateRuntimeLockBindsExactTreeLockListenerEntry(t *testing.T) {
 	listener := []byte("real-runner-listener")
 	target := []byte("tool-target")
 	for path, contents := range map[string][]byte{
-		filepath.Join(runnerRoot, "bin", "Runner.Listener"): listener,
-		filepath.Join(runnerRoot, "externals", "target"):    target,
+		filepath.Join(runnerRoot, "bin", "Runner.Listener"):     listener,
+		filepath.Join(runnerRoot, "bin", "Runner.Listener.dll"): target,
+		filepath.Join(runnerRoot, "externals", "target"):        target,
 	} {
 		if err := os.WriteFile(path, contents, 0o600); err != nil {
 			t.Fatalf("WriteFile %s: %v", path, err)
@@ -412,6 +413,7 @@ func TestLoadGateRuntimeLockBindsExactTreeLockListenerEntry(t *testing.T) {
 		Entries: []seedarchive.RunnerTreeEntry{
 			{Path: "bin", Type: seedarchive.RunnerEntryDirectory, Mode: 0o555},
 			{Path: "bin/Runner.Listener", Type: seedarchive.RunnerEntryRegular, SHA256: testSHAHex(listener), Size: uint64(len(listener)), Mode: 0o555},
+			{Path: "bin/Runner.Listener.dll", Type: seedarchive.RunnerEntryRegular, SHA256: testSHAHex(target), Size: uint64(len(target)), Mode: 0o444},
 			{Path: "externals", Type: seedarchive.RunnerEntryDirectory, Mode: 0o555},
 			{Path: "externals/target", Type: seedarchive.RunnerEntryRegular, SHA256: testSHAHex(target), Size: uint64(len(target)), Mode: 0o444},
 			{Path: "externals/tool", Type: seedarchive.RunnerEntrySymlink, SHA256: testSHAHex([]byte("target")), Size: uint64(len("target")), LinkTarget: "target"},
@@ -451,7 +453,7 @@ func TestLoadGateRuntimeLockBindsExactTreeLockListenerEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadGateRuntimeLock: %v", err)
 	}
-	if identity.Path != lock.Listener.Path || identity.SHA256 != testSHAHex(listener) || identity.Size != uint64(len(listener)) {
+	if identity.Path != lock.Listener.Path || identity.SHA256 != testSHAHex(listener) || identity.Size != uint64(len(listener)) || !identity.bootstrapJIT {
 		t.Fatalf("identity = %+v", identity)
 	}
 	if err := os.Chmod(treePath, 0o600); err != nil {
@@ -822,6 +824,23 @@ func TestExecuteVerifiedListenerUsesDescriptorPathAndMinimalJITEnvironment(t *te
 	if !allZero(jit) {
 		t.Fatalf("JIT buffer was not destroyed: %x", jit)
 	}
+
+	// The real managed listener gets its actual JIT config before exec,
+	// while retaining the same original JIT environment for upstream.
+	identity.bootstrapJIT = true
+	bootstrapJIT := bootstrapFixtureJIT(t)
+	called = false
+	if err := executeVerifiedListener(identity, diagnostics, bootstrapJIT, func(file *os.File, path string, argv, env []string) error {
+		called = true
+		assertBootstrapFixture(t, diagnosticsRoot)
+		if !slices.Equal(env, runtimeenv.Listener(string(bootstrapFixtureJIT(t)))) {
+			t.Fatal("exact JIT environment not preserved")
+		}
+		return errors.New("injected exec failure")
+	}); err == nil || !called || !allZero(bootstrapJIT) {
+		t.Fatal("managed listener bootstrap or failure cleanup did not complete")
+	}
+	assertBootstrapAbsent(t, diagnosticsRoot)
 
 	nulJIT := []byte{'a', 0, 'b'}
 	if err := executeVerifiedListener(identity, diagnostics, nulJIT, func(*os.File, string, []string, []string) error {

@@ -107,18 +107,11 @@ capture_failure_diagnostic() {
   if [ "$reason" = command-failed ]; then
     if [ "$identifier" = image-reproducibility ]; then
       local phase
-      phase="$(awk '/^check-images: runner inspection failed phase=(inputs|identity|layout|overlay-before|diagnostics|listener|listener-permission|listener-io|listener-version|listener-runtime|listener-launch|listener-exit-(12[89]|1[3-9][0-9]|2[0-4][0-9]|25[0-5])|listener-network|listener-missing-file|listener-after-args|listener-command|listener-before-args|overlay-after|output|container)$/ {
+      phase="$(awk '/^check-images: runner inspection failed phase=(inputs|identity|layout|overlay-before|diagnostics|listener|overlay-after|output|container)$/ {
         sub(/^.*phase=/, ""); print; exit
       }' "$log_path")" || phase=
       if [ -n "$phase" ]; then
         failure_diagnostic="$identifier:runner-inspection:$phase"
-        if [ "$phase" = listener-missing-file ]; then
-          local detail
-          detail="$(awk '/^runner-inspection-detail:class=/ {print; exit}' "$log_path")" || detail=
-          if [ "${#detail}" -le 570 ] && [[ "$detail" =~ ^runner-inspection-detail:class=(FileNotFoundException|DirectoryNotFoundException|DllNotFoundException|BadImageFormatException):file=((System|Microsoft|GitHub|Runner)[.][A-Za-z0-9_.-]+|lib[A-Za-z0-9_.-]*[.]so[A-Za-z0-9_.-]*|runner-path|tmp-path|root-path|proc-path|etc-path|dev-path|other):exit=([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]):methods=(unavailable|((System|Microsoft|GitHub)[.][A-Za-z0-9_.+]+)(,(System|Microsoft|GitHub)[.][A-Za-z0-9_.+]+){0,3})$ ]]; then
-            failure_diagnostic="$failure_diagnostic:$detail"
-          fi
-        fi
         return 0
       fi
     fi

@@ -517,6 +517,16 @@ func executeVerifiedListener(
 		}
 		return err
 	}
+	if want.bootstrapJIT {
+		cleanup, stageErr := stageListenerJIT(diagnostics, jit)
+		if stageErr != nil {
+			for index := range env {
+				env[index] = ""
+			}
+			return stageErr
+		}
+		defer cleanup()
+	}
 	err = executor(listener, descriptorPath, argv, env)
 	for index := range env {
 		env[index] = ""

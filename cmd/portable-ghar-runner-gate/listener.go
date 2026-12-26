@@ -27,6 +27,10 @@ type listenerIdentity struct {
 	Mode   uint32 `json:"mode"`
 	UID    uint32 `json:"uid"`
 	GID    uint32 `json:"gid"`
+
+	// The upstream managed listener needs its admitted JIT files before its
+	// HostContext initialization; the exact synthetic-only tree does not.
+	bootstrapJIT bool
 }
 
 var lowerHex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -213,6 +217,11 @@ func parseListenerTreeEntry(data []byte) (listenerIdentity, error) {
 		if resolved == "." || resolved == ".." || strings.HasPrefix(resolved, "../") || entries[resolved] != 'F' {
 			return listenerIdentity{}, errors.New("runner-gate: tree symlink target invalid")
 		}
+	}
+	if entries["bin/Runner.Listener.dll"] == 'F' {
+		listener.bootstrapJIT = true
+	} else if len(entries) != 3 || entries["bin"] != 'D' || entries["externals"] != 'D' || entries["bin/Runner.Listener"] != 'F' {
+		return listenerIdentity{}, errors.New("runner-gate: unrecognized listener tree shape")
 	}
 	return listener, nil
 }
