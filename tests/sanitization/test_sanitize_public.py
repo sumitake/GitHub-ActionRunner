@@ -51,6 +51,50 @@ def percent_encode_each_char(s: str) -> str:
     return "".join(f"%{ord(c):02X}" for c in s)
 
 
+
+class TestGeneratedPublicationRoot(unittest.TestCase):
+    def test_host_location_is_not_published_but_relative_path_and_content_are(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            publication = base / "home" / "runner" / "artifact-tree"
+            publication.mkdir(parents=True)
+            repository = base / "source"
+            repository.mkdir()
+            target = publication / "checksums.txt"
+            target.write_text("safe artifact digest\n")
+            # Existing external path behavior reproduces the hosted failure.
+            self.assertIn("PATH001", rules_of(sp.scan_generated_tree(target, repository)))
+            self.assertEqual(sp.scan_generated_tree(target, repository, publication), [])
+
+            target.write_text("path=" + _asm("/", "home", "/", "builder", "/private") + "\n")
+            results = sp.scan_generated_tree(target, repository, publication)
+            self.assertIn("PATH001", rules_of(results))
+            self.assertEqual({f.path for f in results}, {"publication/checksums.txt"})
+
+            nested = publication / "home" / "builder"
+            nested.mkdir(parents=True)
+            (nested / "safe.txt").write_text("safe contents\n")
+            self.assertIn("PATH001", rules_of(sp.scan_generated_tree(nested, repository, publication)))
+
+            fixture = publication / "tests" / "fixtures" / "example.txt"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text(_asm("/", "home", "/", "builder", "/private") + "\n")
+            self.assertIn("PATH001", rules_of(sp.scan_generated_tree(fixture, repository, publication)))
+
+    def test_outside_and_symlink_paths_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            publication = base / "artifact-tree"
+            publication.mkdir()
+            outside = base / "outside.txt"
+            outside.write_text("safe\n")
+            self.assertIn("DECODE_FAIL", rules_of(sp.scan_generated_tree(outside, base, publication)))
+            link = publication / "link.txt"
+            link.symlink_to(outside)
+            self.assertIn("DECODE_FAIL", rules_of(sp.scan_generated_tree(link, base, publication)))
+            self.assertIn("SYMLINK_TRACKED", rules_of(sp.scan_generated_tree(publication, base, publication)))
+
+
 # ---------------------------------------------------------------------------
 # Runtime secret-shape builders (Issue-2 fix).
 #

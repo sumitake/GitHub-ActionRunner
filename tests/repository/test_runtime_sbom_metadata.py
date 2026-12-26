@@ -1,5 +1,7 @@
 """Fail closed on dependencies while recognizing an authenticated SPDX subject."""
 import ast
+import contextlib
+import io
 import copy
 import hashlib
 import json
@@ -152,6 +154,23 @@ class RuntimeSBOMMetadata(unittest.TestCase):
         self.assertEqual(published["hasExtractedLicensingInfos"][0]["extractedText"], "NOASSERTION")
         self.assertIn(b"\n  ", public.read_bytes())
         self.assertEqual(public.read_bytes(), self.n["canonical_spdx"](published))
+
+    def test_public_sanitizer_diagnostics_never_emit_unregistered_data(self):
+        log = self.root / "private.log"
+        log.write_text(
+            "publication/checksums.txt:file:PATH001: arbitrary sensitive message\n"
+            "publication/sbom/fixture.spdx.json:3:MAIL001: hidden message\n"
+            "publication/checksums.txt:7:PATH001: duplicate\n"
+            "publication/unknown:1:SECRET_TOKEN: unknown path\n"
+            "publication/checksums.txt:2:NOT_A_RULE: ignored\n"
+        )
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            self.n["report_sanitizer_failure"](log, {"checksums.txt", "sbom/fixture.spdx.json"})
+        self.assertEqual(stream.getvalue().splitlines(), [
+            "rehearse-runtime: public sanitizer ordinal=1 rule=PATH001",
+            "rehearse-runtime: public sanitizer ordinal=2 rule=MAIL001",
+        ])
 
     def test_local_acquisition_requires_exact_hosted_source_attestation(self):
         manifest = self.root / "runtime-release.json"
