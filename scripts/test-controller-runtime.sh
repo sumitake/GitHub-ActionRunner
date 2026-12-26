@@ -105,6 +105,16 @@ capture_failure_diagnostic() {
   local test_name=
   [ -z "$failure_diagnostic" ] || return 0
   if [ "$reason" = command-failed ]; then
+    if [ "$identifier" = image-reproducibility ]; then
+      local phase
+      phase="$(awk '/^check-images: runner inspection failed phase=(inputs|identity|layout|overlay-before|diagnostics|listener|overlay-after|output|container)$/ {
+        sub(/^.*phase=/, ""); print; exit
+      }' "$log_path")" || phase=
+      if [ -n "$phase" ]; then
+        failure_diagnostic="$identifier:runner-inspection:$phase"
+        return 0
+      fi
+    fi
     test_name="$(
       awk '/^--- FAIL: Test[A-Za-z0-9_]+([[:space:]]|$)/ {
         print $3

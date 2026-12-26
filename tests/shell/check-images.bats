@@ -210,7 +210,7 @@ if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
 elif [ "$1" = run ]; then
   [ "$2" = --rm ] && [ "$3" = --network ] && [ "$4" = none ] &&
     [ "$5" = --user ] && [ "$6" = 65532:65532 ] || exit 1
-  [ "${INSPECTION_FAIL:-0}" = 0 ] || exit 1
+  [ "${INSPECTION_FAIL:-0}" = 0 ] || exit 25
 fi
 EOF
   chmod +x "$TMP_DIR/bin/docker"
@@ -254,6 +254,6 @@ PY
     PATH="$TMP_DIR/bin" \
     "$(command -v bash)" "$SCRIPT" "$TMP_DIR/manifest.json"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"runner inspection failed"* ]]
+  [[ "$output" == *"runner inspection failed phase=listener"* ]]
   grep -Fq 'image rm -f portable-ghar-check-images:runner-a portable-ghar-check-images:runner-b' "$TMP_DIR/docker.calls"
 }

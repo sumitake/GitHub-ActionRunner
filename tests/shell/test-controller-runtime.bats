@@ -105,6 +105,7 @@ case "${1:-} ${2:-}" in
     [ "${5:-}" = --user ] && [ "${6:-}" = 65532:65532 ] &&
     [ "${7:-}" = --entrypoint ] && [ "${8:-}" = /bin/sh ] &&
     [ "${9:-}" = portable-ghar-check-images:runner-a ] || exit 1
+  [ "${FAKE_INSPECTION_FAIL:-0}" = 0 ] || exit 24
   ;;
 "image rm")
   shift 2
@@ -319,5 +320,14 @@ EOF
     [[ "$gate_output" == *"FAKE_CHAOS_PRIVATE_OUTPUT"* ]]; then
     return 1
   fi
+  [ ! -s "$FAKE_DOCKER_STATE" ]
+}
+
+@test "runner inspection failure is reported as a closed phase and leaves no image" {
+  make_docker_gate_fakes
+  run env PATH="$FAKE_BIN:$PATH" PGHAR_INTEGRATION_DOCKER=1 PGHAR_CHAOS_DOCKER=1 \
+    FAKE_INSPECTION_FAIL=1 bash "$SCRIPT" --docker
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"image-reproducibility:runner-inspection:diagnostics"* ]]
   [ ! -s "$FAKE_DOCKER_STATE" ]
 }
