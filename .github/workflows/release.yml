@@ -74,7 +74,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install Bats
-        uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats
       - name: Download exact runner manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,7 +123,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install Bats
-        uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats
       - name: Download exact runner manifest
         env:
           GH_TOKEN: ${{ github.token }}
