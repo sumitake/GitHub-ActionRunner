@@ -224,6 +224,10 @@ while [ "$i" -lt "$image_count" ]; do
       24) inspection_phase=diagnostics ;;
       25) inspection_phase=listener ;;
       26) inspection_phase=overlay-after ;;
+      27) inspection_phase=listener-permission ;;
+      28) inspection_phase=listener-io ;;
+      29) inspection_phase=listener-version ;;
+      30) inspection_phase=listener-runtime ;;
       *) inspection_phase=container ;;
       esac
     fi
