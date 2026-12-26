@@ -28,6 +28,18 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
     groups:
+      vitest-version-updates:
+        applies-to: version-updates
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+          - "@cloudflare/vitest-plugin"
+      vitest-security-updates:
+        applies-to: security-updates
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+          - "@cloudflare/vitest-plugin"
       npm-minor-patch:
         update-types:
           - "minor"
