@@ -214,7 +214,12 @@ while [ "$i" -lt "$image_count" ]; do
       ! inspection_script="$(<"$script_dir/../release/inspect-runner-image.sh")" ||
       [ -z "$inspection_script" ]; then
       inspection_phase=inputs
-    elif inspection="$(docker run --rm --network none --user 65532:65532 --entrypoint /bin/sh "$tag_a" -ceu "$inspection_script" runner-inspect "$expected_version")"; then
+    elif inspection="$(docker run --rm --network none --user 65532:65532 \
+      --cap-drop ALL --read-only --security-opt no-new-privileges=true \
+      --tmpfs /runner:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700 \
+      --tmpfs /tmp:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700 \
+      --tmpfs /scratch:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700 \
+      --entrypoint /bin/sh "$tag_a" -ceu "$inspection_script" runner-inspect "$expected_version")"; then
       if [ -n "$inspection" ]; then inspection_phase=output; fi
     else
       inspection_status=$?

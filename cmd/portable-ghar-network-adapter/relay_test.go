@@ -175,6 +175,9 @@ func TestRelayServerRejectsClientFloodAtExactCap(t *testing.T) {
 				break
 			}
 		}
+		if _, err := connection.Write([]byte{1}); err != nil {
+			return err
+		}
 		entered <- call
 		select {
 		case <-release:
@@ -232,7 +235,39 @@ func TestRelayServerRejectsClientFloodAtExactCap(t *testing.T) {
 		t.Fatal("first relay did not release its permit")
 	}
 
-	third := dialTCPFixture(t, listener)
+	// The handler's active counter drops before the server's deferred
+	// permit release. A TCP handshake may therefore still be reset in
+	// that narrow interval. Require the fixture's actual admission byte,
+	// not a handshake or an arbitrary sleep, and bound the expiry.
+	var third net.Conn
+	for time.Now().Before(deadline) {
+		dialer := net.Dialer{Deadline: deadline}
+		candidate, err := dialer.DialContext(ctx, "tcp4", listener.Addr().String())
+		if err != nil {
+			if !isConnectionReset(err) {
+				t.Fatalf("post-release Dial: %v", err)
+			}
+		} else {
+			if err := candidate.SetReadDeadline(deadline); err != nil {
+				candidate.Close()
+				t.Fatalf("post-release SetReadDeadline: %v", err)
+			}
+			var admission [1]byte
+			_, err = io.ReadFull(candidate, admission[:])
+			if err == nil && admission[0] == 1 {
+				third = candidate
+				break
+			}
+			candidate.Close()
+			if err != io.EOF && !isConnectionReset(err) {
+				t.Fatalf("post-release admission: byte=%d err=%v", admission[0], err)
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if third == nil {
+		t.Fatal("released permit did not admit the next client before the deadline")
+	}
 	defer third.Close()
 	select {
 	case call := <-entered:

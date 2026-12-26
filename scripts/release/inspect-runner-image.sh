@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Run inside the disposable final runner container as its normal user.
+# Run inside the disposable final runner container as its normal user,
+# with the same read-only root and fresh writable mount shape as runtime.
 set -eu
 
 expected_version=$1

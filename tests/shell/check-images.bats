@@ -240,7 +240,11 @@ PY
   [ "$(grep -c -- "--output type=docker,name=portable-ghar-check-images:runner-" "$TMP_DIR/docker.calls")" -eq 2 ]
   [ "$(grep -c -- "rewrite-timestamp=true" "$TMP_DIR/docker.calls")" -eq 2 ]
   [ "$(grep -c -- "image inspect --format {{.Created}}" "$TMP_DIR/docker.calls")" -eq 2 ]
-  [ "$(grep -c -- "run --rm --network none --user 65532:65532 --entrypoint /bin/sh portable-ghar-check-images:runner-a -ceu" "$TMP_DIR/docker.calls")" -eq 1 ]
+  [ "$(grep -c -- "run --rm --network none --user 65532:65532 --cap-drop ALL --read-only --security-opt no-new-privileges=true" "$TMP_DIR/docker.calls")" -eq 1 ]
+  for dir in /runner /tmp /scratch; do
+    grep -Fq -- "--tmpfs $dir:rw,exec,nosuid,nodev,size=67108864,uid=65532,gid=65532,mode=0700" "$TMP_DIR/docker.calls"
+  done
+  grep -Fq -- "--entrypoint /bin/sh portable-ghar-check-images:runner-a -ceu" "$TMP_DIR/docker.calls"
   grep -Fq 'mkdir -m 0700 /runner/_diag' "$TMP_DIR/docker.calls"
   grep -Fq 'Runner.Listener --version' "$TMP_DIR/docker.calls"
   grep -Fq 'verify-image-overlay' "$TMP_DIR/docker.calls"
