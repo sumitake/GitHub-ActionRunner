@@ -27,14 +27,15 @@ else
   listener_status=$?
   # Certain startup errors are written only to the runner's private log.
   # Match a fixed category; neither log content nor path is returned.
+  listener_private() {
+    printf '%s\n' "$listener_version"
+    cat /runner/_diag/inspection.stderr
+    for trace in /runner/_diag/Runner_*.log; do
+      if [ -f "$trace" ]; then cat "$trace"; fi
+    done
+  }
   listener_has() {
-    {
-      printf '%s\n' "$listener_version"
-      cat /runner/_diag/inspection.stderr
-      for trace in /runner/_diag/Runner_*.log; do
-        if [ -f "$trace" ]; then cat "$trace"; fi
-      done
-    } | grep -Eqi "$1"
+    listener_private | grep -Eqi "$1"
   }
   case "$listener_status" in
   126 | 127) exit 31 ;;
@@ -52,6 +53,31 @@ else
     exit 33
   fi
   if listener_has 'FileNotFoundException|DirectoryNotFoundException|DllNotFoundException|BadImageFormatException'; then
+    # The container has no secrets, no network, and no host mounts. Report
+    # only a bounded identity of a public assembly/library from a recognized
+    # upstream exception form; never output the line or arbitrary paths.
+    missing_class="$(listener_private | grep -Eo 'FileNotFoundException|DirectoryNotFoundException|DllNotFoundException|BadImageFormatException' | head -n 1)"
+    missing_name="$(listener_private | sed -nE \
+      -e "s/.*File name: '([^']+)'.*/\1/p" \
+      -e "s/.*(Could not load file or assembly|Unable to load shared library|Could not find file|Could not find a part of the path) '([^']+)'.*/\2/p" | head -n 1)"
+    missing_name="${missing_name%%,*}"
+    case "$missing_name" in
+    /opt/actions-runner/* | /usr/lib/* | /lib/*) missing_name="${missing_name##*/}" ;;
+    /runner/*) missing_name=runner-path ;;
+    /tmp/*) missing_name=tmp-path ;;
+    /root/*) missing_name=root-path ;;
+    /proc/*) missing_name=proc-path ;;
+    /etc/*) missing_name=etc-path ;;
+    /dev/*) missing_name=dev-path ;;
+    esac
+    case "$missing_name" in
+    System.* | Microsoft.* | GitHub.* | Runner.* | lib*.so* | runner-path | tmp-path | root-path | proc-path | etc-path | dev-path)
+      case "$missing_name" in *[!A-Za-z0-9_.-]*) missing_name=other ;; esac
+      if [ "${#missing_name}" -gt 96 ]; then missing_name=other; fi
+      ;;
+    *) missing_name=other ;;
+    esac
+    printf 'runner-inspection-detail:class=%s:file=%s:exit=%s\n' "$missing_class" "$missing_name" "$listener_status" >&2
     exit 34
   fi
   if listener_has 'Arguments parsed'; then

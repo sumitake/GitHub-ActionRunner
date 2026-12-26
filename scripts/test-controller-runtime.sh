@@ -112,6 +112,13 @@ capture_failure_diagnostic() {
       }' "$log_path")" || phase=
       if [ -n "$phase" ]; then
         failure_diagnostic="$identifier:runner-inspection:$phase"
+        if [ "$phase" = listener-missing-file ]; then
+          local detail
+          detail="$(awk '/^runner-inspection-detail:class=/ {print; exit}' "$log_path")" || detail=
+          if [ "${#detail}" -le 180 ] && [[ "$detail" =~ ^runner-inspection-detail:class=(FileNotFoundException|DirectoryNotFoundException|DllNotFoundException|BadImageFormatException):file=((System|Microsoft|GitHub|Runner)[.][A-Za-z0-9_.-]+|lib[A-Za-z0-9_.-]*[.]so[A-Za-z0-9_.-]*|runner-path|tmp-path|root-path|proc-path|etc-path|dev-path|other):exit=([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$ ]]; then
+            failure_diagnostic="$failure_diagnostic:$detail"
+          fi
+        fi
         return 0
       fi
     fi
