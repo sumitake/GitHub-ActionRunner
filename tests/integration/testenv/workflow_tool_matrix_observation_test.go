@@ -105,17 +105,17 @@ func validWorkflowToolSourceInputs(
 		users = append(users, "65532:65532")
 	}
 	return bindings, users, workflowToolProbeLimits{
-			MilliCPU:        106,
-			MemoryBytes:     70_000,
-			MemorySwapBytes: 70_300,
-			PIDs:            16,
-			FileDescriptors: 26,
-			WorkTmpfsBytes:  200,
-			ScratchBytes:    100,
-		}, hostruntime.SeccompBinding{
-			Path:   filepath.Join(t.TempDir(), "seccomp.json"),
-			SHA256: strings.Repeat("e", 64),
-		}
+		MilliCPU:        106,
+		MemoryBytes:     70_000,
+		MemorySwapBytes: 70_300,
+		PIDs:            16,
+		FileDescriptors: 26,
+		WorkTmpfsBytes:  200,
+		ScratchBytes:    100,
+	}, hostruntime.SeccompBinding{
+		Path:   filepath.Join(t.TempDir(), "seccomp.json"),
+		SHA256: strings.Repeat("e", 64),
+	}
 }
 
 func TestWorkflowToolSourceSerializesEveryClosedProbeAndFreezesCase(

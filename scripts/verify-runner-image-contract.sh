@@ -14,7 +14,7 @@ repository_root=$(
 cd "$repository_root"
 
 : "${GOCACHE:=/private/tmp/portable-ghar-runner-image-go-cache}"
-: "${GOTOOLCHAIN:=go1.26.12}"
+: "${GOTOOLCHAIN:=go1.27.5}"
 export GOCACHE GOTOOLCHAIN
 
 go test -race \

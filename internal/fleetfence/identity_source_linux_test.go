@@ -3,7 +3,7 @@
 package fleetfence
 
 import (
-	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -16,16 +16,13 @@ func TestParseLinuxIdentityDocuments(t *testing.T) {
 		value != bootID {
 		t.Fatalf("parseLinuxBootID = %q, %v", value, err)
 	}
-	fields := make([]any, 20)
+	fields := make([]string, 20)
 	for index := range fields {
-		fields[index] = 1
+		fields[index] = "1"
 	}
 	fields[0] = "S"
-	fields[19] = 987654
-	document := []byte(fmt.Sprintf(
-		"1234 (command with ) parenthesis) %v %v %v %v %v %v %v %v %v %v %v %v %v %v %v %v %v %v %v %v\n",
-		fields...,
-	))
+	fields[19] = "987654"
+	document := []byte("1234 (command with ) parenthesis) " + strings.Join(fields, " ") + "\n")
 	if value, err := parseLinuxProcessStart(document, 1234); err != nil ||
 		value != "987654" {
 		t.Fatalf("parseLinuxProcessStart = %q, %v", value, err)

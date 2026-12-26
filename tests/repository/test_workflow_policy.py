@@ -53,7 +53,7 @@ EXPECTED_RUNTIME_RELEASE_CONTEXTS = {
 }
 CREATE_APP_TOKEN_ACTION = (
     "actions/create-github-app-token@"
-    "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+    "acaece7d8da19e4b5d04e168913c70a76932682e"
 )
 # Scheduled vulnerability-watch jobs: not PR status checks and not release
 # jobs; they run on a weekly schedule (plus manual dispatch) and alert by
