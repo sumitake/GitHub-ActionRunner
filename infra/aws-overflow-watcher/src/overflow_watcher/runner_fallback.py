@@ -6,15 +6,16 @@ example `runs-on: ${{ vars.RUNNER_LABEL || 'homelab-linux' }}`. When the home
 runners stay unhealthy for `afterSeconds`, the watcher sets that variable to a
 GitHub-hosted label, cancels the non-Dependabot runs waiting on the home
 label, and logs a `runner-fallback` alert. Once an online home runner has
-been seen for `recoverSeconds` in a row, it sets the variable back and logs
-`runner-recovered`.
+been seen for `recoverSeconds` in a row and no job is stuck, it sets the
+variable back and logs `runner-recovered`.
 
 Unhealthy means no online runner carries the home label, or at least one
 online home-label runner is idle and a non-Dependabot job that asks for the
 home label has waited at least `afterSeconds`. A queue while every online
-home runner is busy is backlog, not an outage. Dependabot runs never count
-as stuck and are never cancelled. A failed test run is not a health signal.
-An uncertain GitHub read changes nothing.
+home runner is busy is backlog, not an outage. A Dependabot run never
+leaves the home runners, whether through the EC2 launch, the label
+fallback, or a cancel. A failed test run is not a health signal. An
+uncertain GitHub read changes nothing.
 """
 
 from __future__ import annotations

@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Runner inventory and the five-minute queue rule. R4 / F2."""
+"""Runner inventory and the five-minute queue rule. R4 / F2.
+
+A Dependabot run never leaves the home runners, whether through the EC2
+launch, the label fallback, or a cancel.
+"""
 
 from __future__ import annotations
 
@@ -164,6 +168,7 @@ def judge_jobs(
     repo: RepoSpec,
     workflow_name: str,
     workflow_run_id: str,
+    dependabot: bool = False,
 ) -> Decision:
     if runners is None or runner_error:
         return Decision(True, runner_error or "unknown-runners", ())
@@ -173,6 +178,13 @@ def judge_jobs(
         raw_id = job.get("id")
         if type(raw_id) is int and raw_id > 0:
             seen.append(str(raw_id))
+    if dependabot:
+        return Decision(
+            False,
+            "empty-runner-inventory" if not runners else "assessed",
+            (),
+            tuple(seen),
+        )
     for job in jobs:
         if job.get("status") != "queued":
             continue
@@ -248,7 +260,8 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
         )
         if jobs is None or job_error:
             return Decision(True, job_error or "unknown-jobs", ())
-        queued.extend(_queued_jobs(jobs, str(run_id), _dependabot_run(run)))
+        dependabot = _dependabot_run(run)
+        queued.extend(_queued_jobs(jobs, str(run_id), dependabot))
         decision = judge_jobs(
             runners=runners,
             runner_error=None,
@@ -257,6 +270,7 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
             repo=repo,
             workflow_name=workflow_name,
             workflow_run_id=str(run_id),
+            dependabot=dependabot,
         )
         seen.extend(decision.seen_job_ids)
         if decision.uncertain:

@@ -171,6 +171,27 @@ class InventoryTests(unittest.TestCase):
         offline = _routes([{"status": "offline", "labels": [{"name": "self-hosted"}, {"name": "Linux"}]}])
         self.assertEqual(assess_repo(ScriptTransport(offline), REPO, NOW).jobs, ())
 
+    def test_dependabot_runs_are_not_admitted_when_local_runners_are_saturated(self) -> None:
+        admitted = assess_repo(ScriptTransport(_routes(_busy_local())), REPO, NOW)
+        self.assertFalse(admitted.uncertain)
+        self.assertEqual(len(admitted.jobs), 1)
+        self.assertEqual(admitted.jobs[0].workflow_run_id, "7")
+        self.assertEqual(admitted.seen_job_ids, ("4242",))
+        for run in (
+            {"id": 7, "status": "queued", "name": "CI", "actor": {"login": "dependabot[bot]"}},
+            {"id": 7, "status": "queued", "name": "CI", "triggering_actor": {"login": "dependabot[bot]"}},
+            {"id": 7, "status": "queued", "name": "CI", "head_branch": "dependabot/npm_and_yarn/x"},
+        ):
+            with self.subTest(run=run):
+                routes = _routes(_busy_local())
+                routes[f"{BASE}/actions/runs?status=queued&per_page=100"] = [
+                    _page({"workflow_runs": [run]})
+                ]
+                decision = assess_repo(ScriptTransport(routes), REPO, NOW)
+                self.assertFalse(decision.uncertain)
+                self.assertEqual(decision.jobs, ())
+                self.assertEqual(decision.seen_job_ids, ("4242",))
+
 
 if __name__ == "__main__":
     unittest.main()

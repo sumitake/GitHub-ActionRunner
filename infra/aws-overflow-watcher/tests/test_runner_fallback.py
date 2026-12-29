@@ -330,6 +330,77 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("91", self.alerts.items[0].cause)
         self.assertNotIn("92", self.alerts.items[0].cause)
 
+    def test_one_idle_home_runner_with_stuck_job_falls_back(self) -> None:
+        runners = {
+            "runners": [
+                {"name": "busy", "status": "online", "busy": True, "labels": [{"name": "homelab-linux"}]},
+                {"name": "idle", "status": "online", "busy": False, "labels": [{"name": "homelab-linux"}]},
+            ]
+        }
+        jobs = {
+            "jobs": [
+                {
+                    "id": 70,
+                    "status": "queued",
+                    "labels": ["homelab-linux"],
+                    "created_at": "2026-11-15T19:00:00Z",
+                }
+            ]
+        }
+        transport = FakeTransport(
+            {
+                "/actions/runners?per_page=100": runners,
+                "/actions/runs?status=queued&per_page=100": {
+                    "workflow_runs": [{"id": 7, "status": "queued", "name": "CI"}]
+                },
+                "/actions/runs/7/jobs?per_page=100": jobs,
+            }
+        )
+        view = assess_repo(transport, REPO, NOW)
+        self.assertFalse(view.uncertain)
+        self.assertEqual(self.run_at(NOW, view), "switched-to-hosted")
+        self.assertEqual(self.github.cancel_calls, [("example", "keicrew", "7")])
+
+    def test_mixed_dependabot_and_other_stuck_jobs_cancel_only_the_other_run(self) -> None:
+        jobs = {
+            "jobs": [
+                {
+                    "id": 70,
+                    "status": "queued",
+                    "labels": ["homelab-linux"],
+                    "created_at": "2026-11-15T19:00:00Z",
+                }
+            ]
+        }
+        runner = {"name": "a", "status": "online", "busy": False, "labels": [{"name": "homelab-linux"}]}
+        transport = FakeTransport(
+            {
+                "/actions/runners?per_page=100": {"runners": [runner]},
+                "/actions/runs?status=queued&per_page=100": {
+                    "workflow_runs": [
+                        {"id": 7, "status": "queued", "name": "CI"},
+                        {"id": 8, "status": "queued", "actor": {"login": "dependabot[bot]"}},
+                    ]
+                },
+                "/actions/runs/7/jobs?per_page=100": jobs,
+                "/actions/runs/8/jobs?per_page=100": {
+                    "jobs": [
+                        {
+                            "id": 80,
+                            "status": "queued",
+                            "labels": ["homelab-linux"],
+                            "created_at": "2026-11-15T19:00:00Z",
+                        }
+                    ]
+                },
+            }
+        )
+        view = assess_repo(transport, REPO, NOW)
+        self.assertFalse(view.uncertain)
+        self.assertEqual(self.run_at(NOW, view), "switched-to-hosted")
+        self.assertEqual(self.github.cancel_calls, [("example", "keicrew", "7")])
+        self.assertNotIn("8", [run_id for _, _, run_id in self.github.cancel_calls])
+
     def test_hosted_recovery_ignores_busy_runner_backlog(self) -> None:
         queued = (job(HOME, NOW - 3600, "55"),)
         self.run_at(NOW, decision(online=False))

@@ -36,6 +36,8 @@ Admission (C1, F1, F2, R4, V5-04):
   `runs-on` is denied. Labels `rhonas`, `macOS`, `intel-labmac`, `ubuntu-*`,
   `macos-*`, or any label containing `dispatch` are denied.
 - The job must have been queued for at least five minutes.
+- A Dependabot run never leaves the home runners, whether through the EC2
+  launch, the label fallback, or a cancel.
 - Each entry in `WatchedRepos` can specify `requiredLocalRunners`. List every
   local runner slot serving that repository, including at least one on each
   host. For the gateway, the intended roster is
@@ -240,11 +242,12 @@ closed, like every other input.
 
 Each poll reuses the repo's inventory read. The home runners are unhealthy
 when no online runner carries `homeLabel`, or when at least one online
-`homeLabel` runner is idle (`busy` false) and a non-Dependabot job that asks
-for `homeLabel` has waited at least `afterSeconds`. A queue while every
-online home runner is busy is backlog, not an outage. Dependabot runs
-(`actor` or `triggering_actor` login `dependabot[bot]`, or `head_branch`
-starting with `dependabot/`) never count as stuck and are never cancelled.
+`homeLabel` runner is idle (`busy` exactly `false`; a missing or non-bool
+`busy` is not idle) and a non-Dependabot job that asks for `homeLabel` has
+waited at least `afterSeconds`. A queue while every online home runner is
+busy is backlog, not an outage. Dependabot runs (`actor` or
+`triggering_actor` login `dependabot[bot]`, or `head_branch` starting with
+`dependabot/`) never count as stuck and are never cancelled.
 Fallback rules belong on private repos; public repos run Dependabot on
 hosted runners. A failed test run is not a health signal, so a real failure
 never moves work onto paid runners. An uncertain read changes nothing.
