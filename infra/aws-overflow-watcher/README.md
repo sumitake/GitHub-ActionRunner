@@ -36,6 +36,8 @@ Admission (C1, F1, F2, R4, V5-04):
   `runs-on` is denied. Labels `rhonas`, `macOS`, `intel-labmac`, `ubuntu-*`,
   `macos-*`, or any label containing `dispatch` are denied.
 - The job must have been queued for at least five minutes.
+- A Dependabot run never leaves the home runners, whether through the EC2
+  launch, the label fallback, or a cancel.
 - Each entry in `WatchedRepos` can specify `requiredLocalRunners`. List every
   local runner slot serving that repository, including at least one on each
   host. For the gateway, the intended roster is
@@ -239,21 +241,29 @@ JSON list with at most one rule per watched repo:
 closed, like every other input.
 
 Each poll reuses the repo's inventory read. The home runners are unhealthy
-when no online runner carries `homeLabel`, or when a job that asks for
-`homeLabel` has waited at least `afterSeconds`. A failed test run is not a
-health signal, so a real failure never moves work onto paid runners. An
-uncertain read changes nothing.
+when no online runner carries `homeLabel`, or when at least one online
+`homeLabel` runner is idle (`busy` exactly `false`; a missing or non-bool
+`busy` is not idle) and a non-Dependabot job that asks for `homeLabel` has
+waited at least `afterSeconds`. A queue while every online home runner is
+busy is backlog, not an outage. Dependabot runs (`actor` or
+`triggering_actor` login `dependabot[bot]`, or `head_branch` starting with
+`dependabot/`) never count as stuck and are never cancelled.
+Fallback rules belong on private repos; public repos run Dependabot on
+hosted runners. A failed test run is not a health signal, so a real failure
+never moves work onto paid runners. An uncertain read changes nothing.
 
-- Offline for `afterSeconds`, or a job stuck that long: the watcher sets the
-  variable to `hostedLabel`, cancels the workflow runs stuck on `homeLabel`
-  (a stuck run would otherwise hold its concurrency group), and logs a
-  `runner-fallback` line.
+- Offline for `afterSeconds`, or a non-Dependabot job stuck that long while
+  a home runner is idle: the watcher sets the variable to `hostedLabel`,
+  cancels the non-Dependabot workflow runs that have waited on `homeLabel`
+  for `afterSeconds` (a stuck run would otherwise hold its concurrency
+  group), and logs a `runner-fallback` line.
 - If the variable write fails, it logs `runner-fallback-failed` once and
   retries every poll.
 - In fallback, once an online `homeLabel` runner has been seen for
-  `recoverSeconds` in a row, it sets the variable back to `homeLabel` and
-  logs `runner-recovered`. Cancelled checks are not re-run; re-run any that
-  are still needed.
+  `recoverSeconds` in a row and no job is stuck, it sets the variable back
+  to `homeLabel` and logs `runner-recovered`. A backlog behind busy home
+  runners does not block recovery. Cancelled checks are not re-run; re-run
+  any that are still needed.
 
 The fallback runs even when a budget block or an EC2 read failure stops new
 launches, because it does not depend on EC2. State lives in the table under

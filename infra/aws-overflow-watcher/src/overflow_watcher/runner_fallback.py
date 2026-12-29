@@ -4,14 +4,18 @@
 A watched repo can route jobs through a repository Actions variable, for
 example `runs-on: ${{ vars.RUNNER_LABEL || 'homelab-linux' }}`. When the home
 runners stay unhealthy for `afterSeconds`, the watcher sets that variable to a
-GitHub-hosted label, cancels the runs stuck waiting on the home label, and
-logs a `runner-fallback` alert. Once an online home runner has been seen for
-`recoverSeconds` in a row, it sets the variable back and logs
-`runner-recovered`.
+GitHub-hosted label, cancels the non-Dependabot runs waiting on the home
+label, and logs a `runner-fallback` alert. Once an online home runner has
+been seen for `recoverSeconds` in a row and no job is stuck, it sets the
+variable back and logs `runner-recovered`.
 
-Unhealthy means no online runner carries the home label, or a job that asks
-for the home label has waited at least `afterSeconds`. A failed test run is
-not a health signal. An uncertain GitHub read changes nothing.
+Unhealthy means no online runner carries the home label, or at least one
+online home-label runner is idle and a non-Dependabot job that asks for the
+home label has waited at least `afterSeconds`. A queue while every online
+home runner is busy is backlog, not an outage. A Dependabot run never
+leaves the home runners, whether through the EC2 launch, the label
+fallback, or a cancel. A failed test run is not a health signal. An
+uncertain GitHub read changes nothing.
 """
 
 from __future__ import annotations
@@ -151,11 +155,15 @@ def apply_fallback(
     state = store.get_marker(pk, sk) or {}
     mode = state.get("mode", "home")
     online = any(rule.home_label in labels for labels in decision.online_labels)
-    stuck = [
-        (epoch, run_id)
-        for labels, epoch, run_id in decision.queued
-        if rule.home_label in labels and now - epoch >= rule.after_seconds
+    idle_home = any(rule.home_label in labels for labels in decision.idle_online_labels)
+    waiting = [
+        item
+        for item in decision.queued
+        if not item.dependabot
+        and rule.home_label in item.labels
+        and now - item.queued_epoch >= rule.after_seconds
     ]
+    stuck = waiting if idle_home else []
 
     if mode == "hosted":
         if not online or stuck:
@@ -192,7 +200,7 @@ def apply_fallback(
     if offline_long:
         reason = f"offline for {(now - offline_since) // 60} min"
     else:
-        oldest = min(epoch for epoch, _ in stuck)
+        oldest = min(item.queued_epoch for item in stuck)
         reason = f"left a job queued for {(now - oldest) // 60} min"
     error = github.set_actions_variable(repo.owner, repo.name, rule.variable, rule.hosted_label)
     if error:
@@ -209,7 +217,7 @@ def apply_fallback(
     store.update_marker(
         pk, sk, {"mode": "hosted", "offlineSince": 0, "healthySince": 0, "failedAlerted": 0, "switchedAt": now}
     )
-    run_ids = sorted({run_id for _, run_id in stuck})
+    run_ids = sorted({item.run_id for item in waiting})
     cancelled, failed = _cancel_stuck(github, repo, run_ids)
     cause = (
         f"{repo.name}: home runners labelled {rule.home_label} {reason}; "
