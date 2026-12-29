@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from overflow_watcher.labels import labels_admitted
-from overflow_watcher.types import QUEUE_SECONDS, Decision, Job, RepoSpec
+from overflow_watcher.types import QUEUE_SECONDS, Decision, Job, QueuedJob, RepoSpec
+
+_DEPENDABOT_LOGIN = "dependabot[bot]"
 
 
 @dataclass(frozen=True)
@@ -231,7 +233,7 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
         return Decision(True, run_error or "unknown-runs", ())
     collected: list[Job] = []
     seen: list[str] = []
-    queued: list[tuple[tuple[str, ...], int, str]] = []
+    queued: list[QueuedJob] = []
     for run in runs:
         if run.get("status") not in (None, "queued", "pending", "waiting"):
             continue
@@ -246,7 +248,7 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
         )
         if jobs is None or job_error:
             return Decision(True, job_error or "unknown-jobs", ())
-        queued.extend(_queued_jobs(jobs, str(run_id)))
+        queued.extend(_queued_jobs(jobs, str(run_id), _dependabot_run(run)))
         decision = judge_jobs(
             runners=runners,
             runner_error=None,
@@ -267,6 +269,7 @@ def assess_repo(transport: Transport, repo: RepoSpec, now: int) -> Decision:
         tuple(collected),
         tuple(seen),
         online_labels=_online_labels(runners),
+        idle_online_labels=_idle_online_labels(runners),
         queued=tuple(queued),
     )
 
@@ -279,8 +282,37 @@ def _online_labels(runners: list[dict]) -> tuple[tuple[str, ...], ...]:
     )
 
 
-def _queued_jobs(jobs: list[dict], run_id: str) -> list[tuple[tuple[str, ...], int, str]]:
-    found: list[tuple[tuple[str, ...], int, str]] = []
+def _idle_online_labels(runners: list[dict]) -> tuple[tuple[str, ...], ...]:
+    """Idle means online and busy is exactly False. Anything else is not idle."""
+    found: list[tuple[str, ...]] = []
+    for runner in runners:
+        if runner.get("status") != "online":
+            continue
+        busy = runner.get("busy")
+        if type(busy) is not bool or busy:
+            continue
+        found.append(tuple(sorted(_runner_label_names(runner))))
+    return tuple(found)
+
+
+def _actor_login(run: dict, key: str) -> str | None:
+    actor = run.get(key)
+    if isinstance(actor, dict) and isinstance(actor.get("login"), str):
+        return actor["login"]
+    return None
+
+
+def _dependabot_run(run: dict) -> bool:
+    if _actor_login(run, "actor") == _DEPENDABOT_LOGIN:
+        return True
+    if _actor_login(run, "triggering_actor") == _DEPENDABOT_LOGIN:
+        return True
+    branch = run.get("head_branch")
+    return isinstance(branch, str) and branch.startswith("dependabot/")
+
+
+def _queued_jobs(jobs: list[dict], run_id: str, dependabot: bool) -> list[QueuedJob]:
+    found: list[QueuedJob] = []
     for job in jobs:
         if job.get("status") != "queued":
             continue
@@ -291,5 +323,5 @@ def _queued_jobs(jobs: list[dict], run_id: str) -> list[tuple[tuple[str, ...], i
         queued = parse_epoch(created if isinstance(created, str) else None)
         if queued is None:
             continue
-        found.append((tuple(labels), queued, run_id))
+        found.append(QueuedJob(tuple(labels), queued, run_id, dependabot))
     return found

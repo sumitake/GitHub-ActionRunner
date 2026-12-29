@@ -21,7 +21,7 @@ from overflow_watcher.controller import run_poll
 from overflow_watcher.github_api import LiveGitHub
 from overflow_watcher.inventory import HttpPage, assess_repo
 from overflow_watcher.runner_fallback import FallbackRule, apply_fallback, rule_for
-from overflow_watcher.types import CancelUnavailable, Decision, RepoSpec
+from overflow_watcher.types import CancelUnavailable, Decision, QueuedJob, RepoSpec
 
 REPO = RepoSpec(repo_id="101", owner="example", name="keicrew", installation="201")
 RULE = FallbackRule(
@@ -74,9 +74,30 @@ class VariableGitHub:
         return "requested"
 
 
-def decision(*, online: bool = True, queued: tuple = (), uncertain: bool = False) -> Decision:
+def job(labels: tuple[str, ...], epoch: int, run_id: str, dependabot: bool = False) -> QueuedJob:
+    return QueuedJob(labels, epoch, run_id, dependabot)
+
+
+def decision(
+    *,
+    online: bool = True,
+    idle: bool | None = None,
+    queued: tuple = (),
+    uncertain: bool = False,
+) -> Decision:
     labels = (("self-hosted", "Linux", "X64", "homelab-linux"),) if online else ()
-    return Decision(uncertain, "assessed", (), (), online_labels=labels, queued=queued)
+    if idle is None:
+        idle = online
+    idle_labels = labels if idle else ()
+    return Decision(
+        uncertain,
+        "assessed",
+        (),
+        (),
+        online_labels=labels,
+        idle_online_labels=idle_labels,
+        queued=queued,
+    )
 
 
 class ConfigTests(unittest.TestCase):
@@ -145,7 +166,71 @@ class InventoryTests(unittest.TestCase):
         result = assess_repo(transport, REPO, NOW)
         self.assertFalse(result.uncertain)
         self.assertEqual(result.online_labels, (("homelab-linux",),))
-        self.assertEqual(result.queued, ((HOME, NOW - 3600, "7"),))
+        self.assertEqual(result.idle_online_labels, (("homelab-linux",),))
+        self.assertEqual(result.queued, (job(HOME, NOW - 3600, "7"),))
+
+    def _assess(self, run: dict, runner: dict) -> Decision:
+        jobs = {"jobs": [{"id": 70, "status": "queued", "labels": ["homelab-linux"], "created_at": "2026-11-15T19:00:00Z"}]}
+        transport = FakeTransport(
+            {
+                "/actions/runners?per_page=100": {"runners": [runner]},
+                "/actions/runs?status=queued&per_page=100": {"workflow_runs": [run]},
+                "/actions/runs/7/jobs?per_page=100": jobs,
+            }
+        )
+        return assess_repo(transport, REPO, NOW)
+
+    def test_assess_marks_dependabot_from_actor_or_head_branch(self) -> None:
+        runner = {"name": "a", "status": "online", "busy": False, "labels": [{"name": "homelab-linux"}]}
+        cases = [
+            ({"id": 7, "status": "queued", "actor": {"login": "dependabot[bot]"}}, True),
+            ({"id": 7, "status": "queued", "triggering_actor": {"login": "dependabot[bot]"}}, True),
+            ({"id": 7, "status": "queued", "head_branch": "dependabot/npm_and_yarn/x"}, True),
+            ({"id": 7, "status": "queued"}, False),
+            ({"id": 7, "status": "queued", "actor": {"login": "octocat"}, "head_branch": "main"}, False),
+            ({"id": 7, "status": "queued", "head_branch": "dependabot"}, False),
+            ({"id": 7, "status": "queued", "actor": "dependabot[bot]"}, False),
+        ]
+        for run, dependabot in cases:
+            with self.subTest(run=run):
+                result = self._assess(run, runner)
+                self.assertFalse(result.uncertain)
+                self.assertEqual(result.queued, (job(HOME, NOW - 3600, "7", dependabot),))
+
+    def test_malformed_busy_is_not_idle(self) -> None:
+        # Keep the job younger than the five-minute admission window so a
+        # malformed busy value is judged only by the fallback idle parse.
+        run = {"id": 7, "status": "queued", "name": "CI"}
+        jobs = {
+            "jobs": [
+                {
+                    "id": 70,
+                    "status": "queued",
+                    "labels": ["homelab-linux"],
+                    "created_at": "2026-11-15T19:59:00Z",
+                }
+            ]
+        }
+        for busy in (None, "false", 0, 1, "true"):
+            with self.subTest(busy=busy):
+                runner = {"name": "a", "status": "online", "labels": [{"name": "homelab-linux"}]}
+                if busy is not None:
+                    runner["busy"] = busy
+                transport = FakeTransport(
+                    {
+                        "/actions/runners?per_page=100": {"runners": [runner]},
+                        "/actions/runs?status=queued&per_page=100": {"workflow_runs": [run]},
+                        "/actions/runs/7/jobs?per_page=100": jobs,
+                    }
+                )
+                result = assess_repo(transport, REPO, NOW)
+                self.assertFalse(result.uncertain)
+                self.assertEqual(result.online_labels, (("homelab-linux",),))
+                self.assertEqual(result.idle_online_labels, ())
+        busy_runner = {"name": "a", "status": "online", "busy": True, "labels": [{"name": "homelab-linux"}]}
+        busy = self._assess(run, busy_runner)
+        self.assertEqual(busy.online_labels, (("homelab-linux",),))
+        self.assertEqual(busy.idle_online_labels, ())
 
 
 class ApplyTests(unittest.TestCase):
@@ -184,14 +269,79 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(self.github.variables, [])
 
     def test_stuck_job_switches_and_cancels_its_run(self) -> None:
-        queued = ((HOME, NOW - 1800, "55"), (HOME, NOW - 1900, "55"), (HOME, NOW - 60, "56"), (("other",), NOW - 4000, "57"))
+        queued = (
+            job(HOME, NOW - 1800, "55"),
+            job(HOME, NOW - 1900, "55"),
+            job(HOME, NOW - 60, "56"),
+            job(("other",), NOW - 4000, "57"),
+        )
         self.assertEqual(self.run_at(NOW, decision(queued=queued)), "switched-to-hosted")
         self.assertEqual(self.github.cancel_calls, [("example", "keicrew", "55")])
         self.assertIn("55", self.alerts.items[0].cause)
 
+    def test_busy_home_runners_with_backlog_do_not_fallback(self) -> None:
+        queued = (job(HOME, NOW - 3600, "55"),)
+        self.assertEqual(self.run_at(NOW, decision(idle=False, queued=queued)), "home")
+        self.assertEqual(self.github.variables, [])
+        self.assertEqual(self.github.cancel_calls, [])
+        self.assertEqual(self.alerts.items, [])
+
+    def test_idle_runner_with_only_dependabot_jobs_does_not_fallback(self) -> None:
+        jobs = {
+            "jobs": [
+                {
+                    "id": 70,
+                    "status": "queued",
+                    "labels": ["homelab-linux"],
+                    "created_at": "2026-11-15T19:00:00Z",
+                }
+            ]
+        }
+        runner = {"name": "a", "status": "online", "busy": False, "labels": [{"name": "homelab-linux"}]}
+        runs = [
+            {"id": 7, "status": "queued", "actor": {"login": "dependabot[bot]"}},
+            {"id": 7, "status": "queued", "head_branch": "dependabot/npm_and_yarn/x"},
+        ]
+        for run in runs:
+            with self.subTest(run=run):
+                self.store = MemoryMarkers()
+                self.github = VariableGitHub()
+                self.alerts = AlertLog()
+                transport = FakeTransport(
+                    {
+                        "/actions/runners?per_page=100": {"runners": [runner]},
+                        "/actions/runs?status=queued&per_page=100": {"workflow_runs": [run]},
+                        "/actions/runs/7/jobs?per_page=100": jobs,
+                    }
+                )
+                view = assess_repo(transport, REPO, NOW)
+                self.assertFalse(view.uncertain)
+                self.assertEqual(self.run_at(NOW, view), "home")
+                self.assertEqual(self.github.variables, [])
+                self.assertEqual(self.github.cancel_calls, [])
+                self.assertEqual(self.alerts.items, [])
+
+    def test_offline_cancels_only_non_dependabot_runs(self) -> None:
+        queued = (job(HOME, NOW - 1800, "91"), job(HOME, NOW - 1800, "92", dependabot=True))
+        self.assertEqual(self.run_at(NOW, decision(online=False, queued=queued)), "home-unhealthy")
+        self.assertEqual(self.run_at(NOW + 1800, decision(online=False, queued=queued)), "switched-to-hosted")
+        self.assertEqual(self.github.cancel_calls, [("example", "keicrew", "91")])
+        self.assertNotIn("92", [run_id for _, _, run_id in self.github.cancel_calls])
+        self.assertIn("91", self.alerts.items[0].cause)
+        self.assertNotIn("92", self.alerts.items[0].cause)
+
+    def test_hosted_recovery_ignores_busy_runner_backlog(self) -> None:
+        queued = (job(HOME, NOW - 3600, "55"),)
+        self.run_at(NOW, decision(online=False))
+        self.run_at(NOW + 1800, decision(online=False))
+        self.assertEqual(self.run_at(NOW + 2000, decision(idle=False, queued=queued)), "hosted-recovering")
+        self.assertEqual(self.run_at(NOW + 2600, decision(idle=False, queued=queued)), "switched-to-home")
+        self.assertEqual(self.github.variables[-1], ("example", "keicrew", "RUNNER_LABEL", "homelab-linux"))
+        self.assertEqual(self.kinds(), ["runner-fallback", "runner-recovered"])
+
     def test_cancel_failure_still_switches(self) -> None:
         self.github.cancel_error = "http-403"
-        self.assertEqual(self.run_at(NOW, decision(queued=((HOME, NOW - 2000, "9"),))), "switched-to-hosted")
+        self.assertEqual(self.run_at(NOW, decision(queued=(job(HOME, NOW - 2000, "9"),))), "switched-to-hosted")
         self.assertIn("could not cancel", self.alerts.items[0].cause)
 
     def test_uncertain_read_holds_state(self) -> None:

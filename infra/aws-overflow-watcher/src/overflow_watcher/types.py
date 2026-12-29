@@ -71,15 +71,26 @@ class Job:
 
 
 @dataclass(frozen=True)
+class QueuedJob:
+    """One queued workflow job, as seen by the home-first fallback."""
+
+    labels: tuple[str, ...]
+    queued_epoch: int
+    run_id: str
+    dependabot: bool = False
+
+
+@dataclass(frozen=True)
 class Decision:
     uncertain: bool
     reason: str
     jobs: tuple[Job, ...]
     seen_job_ids: tuple[str, ...] = ()
     # Runner health for the home-first fallback. Label sets of online runners,
-    # and (labels, queued epoch, workflow run id) for every queued job.
+    # label sets of idle online runners, and every queued job.
     online_labels: tuple[tuple[str, ...], ...] = ()
-    queued: tuple[tuple[tuple[str, ...], int, str], ...] = ()
+    idle_online_labels: tuple[tuple[str, ...], ...] = ()
+    queued: tuple[QueuedJob, ...] = ()
 
 
 @dataclass(frozen=True)
